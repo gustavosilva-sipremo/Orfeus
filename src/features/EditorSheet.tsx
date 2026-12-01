@@ -12,7 +12,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { CoverPicker } from "@/features/CoverPicker"
 import * as api from "@/lib/api"
 import { imageFileFromList, imageFromClipboard, stageImageFile, watchCoverDrop } from "@/lib/covers"
-import type { FieldLookup, SearchHit } from "@/lib/types"
+import type { FieldLookup, LyricAlt, LyricOption, SearchHit } from "@/lib/types"
 import { sourceKind } from "@/lib/format"
 import { message } from "@/lib/utils"
 import { useLibrary } from "@/stores/library"
@@ -30,6 +30,13 @@ export function EditorSheet() {
   const [album, setAlbum] = useState("")
   const [lyrics, setLyrics] = useState("")
   const [syncedLyrics, setSyncedLyrics] = useState("")
+  const [lyricAlts, setLyricAlts] = useState<LyricAlt[]>([])
+  const [altLabel, setAltLabel] = useState("")
+  const [altLyrics, setAltLyrics] = useState("")
+  const [altSynced, setAltSynced] = useState("")
+  const [searchAlbum, setSearchAlbum] = useState("")
+  const [searchKind, setSearchKind] = useState("")
+  const [options, setOptions] = useState<LyricOption[]>([])
   const [gain, setGain] = useState(1)
   const [coverSource, setCoverSource] = useState<string | null>(null)
   const [clearCover, setClearCover] = useState(false)
@@ -55,6 +62,13 @@ export function EditorSheet() {
     setAlbum(track.album)
     setLyrics(track.lyrics)
     setSyncedLyrics(track.syncedLyrics)
+    setLyricAlts(track.lyricAlts)
+    setAltLabel("")
+    setAltLyrics("")
+    setAltSynced("")
+    setSearchAlbum(track.album)
+    setSearchKind("")
+    setOptions([])
     setGain(track.gain)
     setCoverSource(null)
     setClearCover(false)
@@ -135,11 +149,13 @@ export function EditorSheet() {
     setSearching(true)
     setLocalError(null)
     try {
-      const found = await searchMetadata(title, artist)
+      const found = await searchMetadata(title, artist, searchAlbum, searchKind)
       setHits(found.hits)
       setLookups(found.lookups)
+      setOptions(found.lyricOptions)
     } catch (error) {
       setHits([])
+      setOptions([])
       setLocalError(message(error))
     } finally {
       setSearching(false)
@@ -165,6 +181,16 @@ export function EditorSheet() {
     setHits([])
   }
 
+  function keepAlt(label: string, nextLyrics: string, nextSynced: string) {
+    const name = label.trim()
+    if (!name || (!nextLyrics.trim() && !nextSynced.trim())) return
+    setLyricAlts((current) => {
+      const next = { label: name, lyrics: nextLyrics, syncedLyrics: nextSynced }
+      const rest = current.filter((item) => item.label !== name)
+      return [...rest, next].slice(0, 12)
+    })
+  }
+
   async function save() {
     if (!track) return
     if (!title.trim()) {
@@ -179,6 +205,7 @@ export function EditorSheet() {
         album: album.trim(),
         lyrics,
         syncedLyrics,
+        lyricAlts,
         gain,
         coverSource,
         clearCover,
@@ -232,6 +259,19 @@ export function EditorSheet() {
             <Field id="title" label="Title" value={title} onChange={setTitle} />
             <Field id="artist" label="Artist" value={artist} onChange={setArtist} />
             <Field id="album" label="Album" value={album} onChange={setAlbum} />
+            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_11rem]">
+              <Field id="search-album" label="Search album" value={searchAlbum} onChange={setSearchAlbum} />
+              <div className="space-y-1.5">
+                <Label htmlFor="search-kind">Release type</Label>
+                <select id="search-kind" className="h-11 w-full cursor-pointer rounded-md border border-white/10 bg-black px-3 text-base" value={searchKind} onChange={(event) => setSearchKind(event.target.value)}>
+                  <option value="">Any type</option>
+                  <option value="Album">Album</option>
+                  <option value="Single">Single</option>
+                  <option value="EP">EP</option>
+                  <option value="Live">Live</option>
+                </select>
+              </div>
+            </div>
           </section>
           {track ? (
             <section className="glass space-y-2 rounded-2xl p-4">
@@ -271,7 +311,7 @@ export function EditorSheet() {
                       <Cover path={hit.coverUrl} className="size-20 shrink-0 rounded-md" />
                       <div className="min-w-0">
                         <p className="text-base font-medium">{hit.title}</p>
-                        <p className="text-sm text-muted-foreground">{hit.artist}{hit.album ? ` · ${hit.album}` : ""}</p>
+                        <p className="text-sm text-muted-foreground">{hit.artist}{hit.album ? ` · ${hit.album}` : ""}{hit.releaseType ? ` · ${hit.releaseType}` : ""}</p>
                         <p className="mt-1 text-sm text-gold">{hit.syncedLyrics ? "Timed lyrics included" : hit.lyrics ? "Plain lyrics only" : "No lyrics in this match"}</p>
                         <Button className="mt-3" size="sm" onClick={() => void applyHit(hit)}>Use</Button>
                       </div>
@@ -290,6 +330,41 @@ export function EditorSheet() {
               <Textarea id="synced" value={syncedLyrics} onChange={(event) => setSyncedLyrics(event.target.value)} maxLength={20000} className="min-h-24 font-mono text-sm" placeholder={"[00:12.00] first line"} />
               <p className="text-sm text-muted-foreground">Search fills this when LRCLIB has timestamps. You can also paste LRC or stamp lines on the stage.</p>
             </div>
+            {options.length ? (
+              <div className="space-y-2">
+                <p className="text-sm text-muted-foreground">Other lyrics found for this song. Use one now, or keep it as another version.</p>
+                {options.map((option, index) => (
+                  <div key={`${option.label}-${index}`} className="rounded-lg border border-white/15 p-3">
+                    <p className="text-sm font-medium">{option.label}</p>
+                    <p className="mt-1 line-clamp-2 text-sm whitespace-pre-wrap text-muted-foreground">{option.lyrics}</p>
+                    <div className="mt-2 flex gap-2">
+                      <Button size="sm" variant="outline" onClick={() => { setLyrics(option.lyrics ?? ""); setSyncedLyrics(option.syncedLyrics ?? "") }}>Use</Button>
+                      <Button size="sm" variant="ghost" onClick={() => keepAlt(option.label, option.lyrics ?? "", option.syncedLyrics ?? "")}>Keep as another version</Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            <div className="space-y-2 rounded-lg border border-white/10 p-3">
+              <p className="text-sm font-medium">Another version</p>
+              <Input value={altLabel} maxLength={80} placeholder="Label, such as English or Live" onChange={(event) => setAltLabel(event.target.value)} />
+              <Textarea value={altLyrics} maxLength={20000} placeholder="Lyrics" onChange={(event) => setAltLyrics(event.target.value)} className="min-h-20" />
+              <Textarea value={altSynced} maxLength={20000} placeholder="Timed lyrics, optional" onChange={(event) => setAltSynced(event.target.value)} className="min-h-20 font-mono text-sm" />
+              <Button size="sm" variant="outline" onClick={() => { keepAlt(altLabel, altLyrics, altSynced); setAltLabel(""); setAltLyrics(""); setAltSynced("") }}>Add version</Button>
+            </div>
+            {lyricAlts.length ? (
+              <ul className="space-y-2">
+                {lyricAlts.map((item) => (
+                  <li key={item.label} className="flex items-center justify-between gap-2 rounded-lg border border-white/10 px-3 py-2">
+                    <span className="truncate text-sm">{item.label}</span>
+                    <span className="flex gap-2">
+                      <Button size="sm" variant="outline" onClick={() => { setLyrics(item.lyrics); setSyncedLyrics(item.syncedLyrics) }}>Use</Button>
+                      <Button size="sm" variant="ghost" onClick={() => setLyricAlts((current) => current.filter((alt) => alt.label !== item.label))}>Remove</Button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </section>
         </div>
         <Button className="mt-4" onClick={() => void save()}>Save</Button>

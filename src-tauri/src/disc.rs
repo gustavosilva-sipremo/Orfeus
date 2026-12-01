@@ -181,12 +181,16 @@ fn burn(app: &AppHandle, dir: &Path, kind: &str, device: &str, jobs: &[Job]) -> 
         maps.push((source, name));
     }
     let _ = app.emit("disc://progress", "Writing the disc");
+    if let Some(reason) = media_mismatch(kind, &medium.family) {
+        return Err(reason);
+    }
+    release_drive(device);
     if kind == "audio" {
         let wavs: Vec<PathBuf> = maps.into_iter().map(|(source, _)| source).collect();
-        return burn_audio(device, &wavs);
+        return burn_audio(device, medium.state, &wavs);
     }
     let mut args = vec!["-outdev".into(), burn_target(device)];
-    if medium == Medium::Written {
+    if medium.state == Medium::Written {
         args.push("-blank".into());
         args.push("as_needed".into());
     }
@@ -199,24 +203,22 @@ fn burn(app: &AppHandle, dir: &Path, kind: &str, device: &str, jobs: &[Job]) -> 
     args.push("-commit".into());
     match run_xorriso(&args) {
         Ok(()) => Ok(()),
-        Err(message) if medium == Medium::Written && blank_failure(&message) => Err(not_erasable("disc")),
+        Err(message) if medium.state == Medium::Written && blank_failure(&message) => Err(not_erasable("disc")),
         Err(message) => Err(message),
     }
 }
 
-fn burn_audio(device: &str, wavs: &[PathBuf]) -> Result<(), String> {
-    let mut args = vec![
-        "-as".into(),
-        "cdrecord".into(),
-        "-v".into(),
-        format!("dev={}", burn_target(device)),
-        "-dao".into(),
-        "-pad".into(),
-        "-audio".into(),
-    ];
+fn burn_audio(device: &str, medium: Medium, wavs: &[PathBuf]) -> Result<(), String> {
+    let mut args = vec!["-outdev".into(), burn_target(device)];
+    if medium == Medium::Written {
+        args.push("-blank".into());
+        args.push("as_needed".into());
+    }
+    args.extend(["-padding".into(), "0".into(), "-audio".into()]);
     for wav in wavs {
         args.push(wav.to_string_lossy().into_owned());
     }
+    args.push("-commit".into());
     run_xorriso(&args).map_err(|message| {
         if blank_failure(&message) {
             not_erasable("CD")
@@ -262,12 +264,57 @@ enum Medium {
     Unknown,
 }
 
-fn medium_state(device: &str) -> Result<Medium, String> {
+struct SeenDisc {
+    state: Medium,
+    family: String,
+}
+
+fn medium_state(device: &str) -> Result<SeenDisc, String> {
     let output = crate::util::command("xorriso")
         .args(["-outdev", &burn_target(device), "-toc"])
         .output()
         .map_err(|err| format!("Install xorriso to burn a disc.\n\n{err}"))?;
-    classify_medium(&command_text(&output), output.status.success())
+    let text = command_text(&output);
+    Ok(SeenDisc {
+        state: classify_medium(&text, output.status.success())?,
+        family: media_family(&text),
+    })
+}
+
+fn media_family(text: &str) -> String {
+    let Some(line) = text.lines().find(|line| line.to_lowercase().contains("media current")) else {
+        return String::new();
+    };
+    let lower = line.to_lowercase();
+    if lower.contains("dvd") || lower.contains("bd-") {
+        "dvd".into()
+    } else if lower.contains("cd") {
+        "cd".into()
+    } else {
+        String::new()
+    }
+}
+
+fn media_mismatch(kind: &str, family: &str) -> Option<String> {
+    if kind == "dvd" && family == "cd" {
+        return Some("The drive has a CD. Choose Data CD, or insert a DVD.".into());
+    }
+    if kind != "dvd" && family == "dvd" {
+        return Some("The drive has a DVD. Choose Data DVD, or insert a CD.".into());
+    }
+    None
+}
+
+fn release_drive(device: &str) {
+    if !cfg!(windows) {
+        return;
+    }
+    let Some(letter) = drive_letter(device) else {
+        return;
+    };
+    let _ = crate::util::command("mountvol")
+        .args([format!("{letter}:"), "/p".into()])
+        .output();
 }
 
 fn classify_medium(text: &str, success: bool) -> Result<Medium, String> {
@@ -337,7 +384,18 @@ fn device_ok(device: &str) -> bool {
     if let Some(rest) = device.strip_prefix("/dev/sr") {
         return !rest.is_empty() && rest.chars().all(|char| char.is_ascii_digit());
     }
-    drive_letter(device).is_some()
+    drive_letter(device).is_some() || cdrom_unit(device).is_some()
+}
+
+fn cdrom_unit(device: &str) -> Option<String> {
+    let text = device.trim();
+    let rest = text
+        .get(5..)
+        .filter(|_| text.len() > 5 && text[..5].eq_ignore_ascii_case("cdrom"))?;
+    if rest.is_empty() || !rest.chars().all(|char| char.is_ascii_digit()) {
+        return None;
+    }
+    Some(rest.to_string())
 }
 
 fn drive_letter(device: &str) -> Option<char> {
@@ -349,7 +407,10 @@ fn drive_letter(device: &str) -> Option<char> {
 }
 
 fn windows_burn_target(device: &str) -> Option<String> {
-    drive_letter(device).map(|letter| format!(r"\\.\{letter}:"))
+    if let Some(letter) = drive_letter(device) {
+        return Some(format!(r"\\.\{letter}:"));
+    }
+    cdrom_unit(device).map(|unit| format!(r"\\.\CDROM{unit}"))
 }
 
 fn burn_target(device: &str) -> String {
@@ -423,8 +484,12 @@ fn normalize_drive(raw: &str) -> Option<String> {
     let text = raw
         .trim()
         .trim_start_matches(r"\\.\")
+        .trim_start_matches(r"\\?\")
         .trim_end_matches(['\\', '/']);
-    drive_letter(text).map(|letter| format!("{letter}:"))
+    if let Some(letter) = drive_letter(text) {
+        return Some(format!("{letter}:"));
+    }
+    cdrom_unit(text).map(|unit| format!("CDROM{unit}"))
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -535,6 +600,9 @@ pub fn read_disc(app: AppHandle, state: tauri::State<'_, AppState>, device: Stri
 }
 
 fn audio_track_count(device: &str) -> Result<Option<usize>, String> {
+    if let Some(count) = windows_cdda_count(device) {
+        return Ok(count);
+    }
     let output = crate::util::command("cdparanoia")
         .args(["-Q", "-d", device])
         .output();
@@ -569,7 +637,28 @@ fn cdda_tracks(text: &str) -> usize {
         .count()
 }
 
+fn windows_root(device: &str) -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    drive_letter(device).map(|letter| PathBuf::from(format!(r"{letter}:\")))
+}
+
+fn windows_cdda_count(device: &str) -> Option<Option<usize>> {
+    let root = windows_root(device)?;
+    if !root.is_dir() {
+        return Some(None);
+    }
+    let count = (1..=AUDIO_TRACKS)
+        .take_while(|index| root.join(format!("Track{index:02}.cda")).is_file())
+        .count();
+    Some((count > 0).then_some(count))
+}
+
 fn rip_cdda(app: &AppHandle, device: &str, count: usize, dir: &Path) -> Result<Vec<PathBuf>, String> {
+    if let Some(root) = windows_root(device) {
+        return rip_cda_files(app, &root, count, dir);
+    }
     let mut files = Vec::new();
     for index in 1..=count {
         let _ = app.emit("disc://progress", format!("Reading track {index} of {count}"));
@@ -601,6 +690,27 @@ fn rip_cdda(app: &AppHandle, device: &str, count: usize, dir: &Path) -> Result<V
     Ok(files)
 }
 
+fn rip_cda_files(app: &AppHandle, root: &Path, count: usize, dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut files = Vec::new();
+    for index in 1..=count {
+        let _ = app.emit("disc://progress", format!("Reading track {index} of {count}"));
+        let source = root.join(format!("Track{index:02}.cda"));
+        let flac = dir.join(format!("{index:02}.flac"));
+        let output = crate::util::command("ffmpeg")
+            .args(["-y", "-i"])
+            .arg(&source)
+            .args(["-c:a", "flac"])
+            .arg(&flac)
+            .output()
+            .map_err(|err| format!("Install ffmpeg to read an audio CD.\n\n{err}"))?;
+        if !output.status.success() || !flac.is_file() {
+            return Err(with_output(&format!("Could not read track {index}."), &output));
+        }
+        files.push(flac);
+    }
+    Ok(files)
+}
+
 fn copy_data_audio(app: &AppHandle, device: &str, dir: &Path) -> Result<Vec<PathBuf>, String> {
     let mount = mount_disc(device)?;
     let _ = app.emit("disc://progress", "Copying music from the disc");
@@ -625,6 +735,12 @@ fn copy_data_audio(app: &AppHandle, device: &str, dir: &Path) -> Result<Vec<Path
 }
 
 fn mount_disc(device: &str) -> Result<PathBuf, String> {
+    if let Some(root) = windows_root(device) {
+        if root.is_dir() {
+            return Ok(root);
+        }
+        return Err("Put a data disc in the drive and close the tray.".into());
+    }
     if let Some(path) = mounted_at(device)? {
         return Ok(path);
     }
@@ -662,6 +778,9 @@ fn mounted_at(device: &str) -> Result<Option<PathBuf>, String> {
 }
 
 fn disc_label(device: &str) -> Option<String> {
+    if cfg!(windows) {
+        return None;
+    }
     let output = crate::util::command("blkid")
         .args(["-o", "value", "-s", "LABEL", device])
         .output()
@@ -697,9 +816,20 @@ mod tests {
             ["D:", "F:"]
         );
         assert!(drives_from_windows_json("null").unwrap().is_empty());
-        assert!(drives_from_windows_json(r#"{"DeviceID":"\\\\.\\CDROM0"}"#)
+        assert!(drives_from_windows_json(r#"{"DeviceID":"\\\\.\\CDROM0","Name":"HL-DT-ST"}"#)
             .unwrap()
-            .is_empty());
+            .iter()
+            .any(|drive| drive.device == "CDROM0"));
+        assert_eq!(windows_burn_target("CDROM0").as_deref(), Some(r"\\.\CDROM0"));
+    }
+
+    #[test]
+    fn a_cd_is_not_written_as_a_dvd() {
+        assert_eq!(media_family("Media current: CD-R\n"), "cd");
+        assert_eq!(media_family("Media current: DVD+R\n"), "dvd");
+        assert!(media_mismatch("dvd", "cd").unwrap().contains("Data CD"));
+        assert!(media_mismatch("audio", "dvd").unwrap().contains("Data DVD"));
+        assert!(media_mismatch("cd", "cd").is_none());
     }
 
     #[test]

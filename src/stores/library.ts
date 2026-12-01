@@ -53,7 +53,7 @@ type LibraryState = {
   exportTracks: (trackIds: string[], destDir: string) => Promise<void>
   exportPackage: (playlistId: string, destPath: string) => Promise<void>
   importPackage: (path: string) => Promise<void>
-  searchMetadata: (title: string, artist: string) => Promise<SearchReport>
+  searchMetadata: (title: string, artist: string, album?: string, kind?: string) => Promise<SearchReport>
   fetchCover: (url: string) => Promise<string | null>
 }
 
@@ -141,6 +141,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
                 album: input.album,
                 lyrics: input.lyrics,
                 syncedLyrics: input.syncedLyrics ?? track.syncedLyrics,
+                lyricAlts: input.lyricAlts ?? track.lyricAlts,
                 gain: input.gain ?? track.gain,
                 coverPath: input.clearCover ? null : (input.coverSource ?? track.coverPath),
               }
@@ -381,9 +382,9 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       set({ busy: null })
     }
   },
-  searchMetadata: async (title, artist) => {
+  searchMetadata: async (title, artist, album = "", kind = "") => {
     if (!api.desktop()) return previewSearch(title, artist)
-    return api.searchMetadata(title, artist)
+    return api.searchMetadata(title, artist, album, kind)
   },
   fetchCover: async (url) => {
     if (!api.desktop()) return null

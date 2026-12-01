@@ -50,7 +50,7 @@ export function Stage() {
           </button>
           </div>
         </div>
-        <div className={`relative z-10 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pb-16 sm:px-6 sm:pb-20 lg:overflow-hidden ${layout.lyrics ? "lg:grid lg:grid-cols-[auto_minmax(0,1fr)] lg:items-center lg:gap-8" : "items-center justify-center"}`}>
+        <div className={`relative z-10 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pb-6 sm:px-6 sm:pb-8 lg:overflow-hidden ${layout.lyrics ? "lg:grid lg:grid-cols-[auto_minmax(0,1fr)] lg:items-center lg:gap-8" : "items-center justify-center"}`}>
           <ArtworkPanel live={open} />
           {layout.lyrics ? <LyricsPanel /> : null}
         </div>
@@ -105,7 +105,7 @@ function ArtworkPanel({ live }: { live: boolean }) {
   const shown = bands.length ? bands : quietBands
   return (
     <div className="flex shrink-0 flex-col items-center">
-      <div className="relative size-[min(22rem,78vw)] shrink-0 sm:size-112 lg:size-128">
+      <div className="relative size-[min(16rem,62vw)] shrink-0 sm:size-80 lg:size-128">
         <StageCanvas bands={shown} />
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
           <Cover path={coverPath} className="size-[42%] rounded-full shadow-2xl ring-2 ring-white" />
@@ -176,7 +176,7 @@ function LyricsPanel() {
   const artist = usePlayer((state) => state.artist)
   const trackId = usePlayer((state) => state.trackId)
   return (
-    <div className="glass-strong flex min-h-72 w-full flex-1 flex-col overflow-hidden rounded-3xl p-4 sm:p-6 md:p-8 lg:h-full lg:max-h-full lg:min-h-0">
+    <div className="glass-strong flex min-h-[52dvh] w-full flex-none flex-col overflow-hidden rounded-3xl p-4 sm:p-6 md:p-8 lg:h-full lg:max-h-full lg:min-h-0 lg:flex-1">
       <p className="text-xs tracking-[0.28em] text-gold uppercase">Orfeus</p>
       <h2 className="serif mt-4 hidden text-3xl leading-tight sm:text-5xl lg:block">{title || "The stage is quiet"}</h2>
       <p className="mt-3 hidden text-base text-muted-foreground sm:text-lg lg:block">{trackId ? artistLabel(artist) : "Pick a track to open the stage."}</p>
@@ -189,23 +189,26 @@ function LyricStage({ trackId }: { trackId: string }) {
   const track = useLibrary((state) => state.tracks.find((item) => item.id === trackId))
   const position = usePlayer((state) => state.position)
   const updateTrack = useLibrary((state) => state.updateTrack)
-  const searchMetadata = useLibrary((state) => state.searchMetadata)
   const [synced, setSynced] = useState(false)
   const [offset, setOffset] = useState(0)
   const [draft, setDraft] = useState("")
+  const [plain, setPlain] = useState("")
+  const [version, setVersion] = useState("main")
   const [note, setNote] = useState<string | null>(null)
   const activeRef = useRef<HTMLButtonElement>(null)
   const scrollerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     setDraft(track?.syncedLyrics ?? "")
+    setPlain(track?.lyrics ?? "")
+    setVersion("main")
     setSynced(Boolean(track?.syncedLyrics.trim()))
     const stored = Number(localStorage.getItem(offsetKey(trackId)))
     setOffset(Number.isFinite(stored) ? stored : 0)
     setNote(null)
-  }, [track?.syncedLyrics, trackId])
+  }, [track?.lyrics, track?.syncedLyrics, trackId])
 
-  const lines = parseLyrics(draft, track?.lyrics ?? "")
+  const lines = parseLyrics(draft, plain)
   const current = synced ? activeLine(lines, position, offset) : -1
 
   useEffect(() => {
@@ -254,25 +257,20 @@ function LyricStage({ trackId }: { trackId: string }) {
     }
   }
 
-  async function fetchSynced() {
+  function showVersion(next: string) {
     if (!track) return
-    setNote("Searching for timed lyrics…")
-    try {
-      const report = await searchMetadata(track.title, track.artist)
-      const hit = report.hits.find((item) => item.syncedLyrics) ?? report.hits[0]
-      if (!hit) {
-        const failed = report.lookups.filter((item) => item.outcome === "error")
-        const missing = report.lookups.find((item) => item.field === "lyrics")
-        setNote(failed.length ? failed.map((item) => item.detail).join(" ") : (missing?.detail ?? "No lyrics are published for this track. You can stamp the lines by hand."))
-        return
-      }
-      const nextSynced = hit.syncedLyrics ?? ""
-      await saveLyrics(nextSynced, hit.lyrics ?? track.lyrics)
-      setSynced(Boolean(nextSynced))
-      setNote(nextSynced ? "Timed lyrics found." : "Lyrics found, still without timestamps. Tap a line while it plays.")
-    } catch (error) {
-      setNote(message(error))
+    setVersion(next)
+    if (next === "main") {
+      setDraft(track.syncedLyrics)
+      setPlain(track.lyrics)
+      setSynced(Boolean(track.syncedLyrics.trim()))
+      return
     }
+    const alt = track.lyricAlts.find((item) => item.label === next)
+    if (!alt) return
+    setDraft(alt.syncedLyrics)
+    setPlain(alt.lyrics)
+    setSynced(Boolean(alt.syncedLyrics.trim()))
   }
 
   return (
@@ -280,26 +278,35 @@ function LyricStage({ trackId }: { trackId: string }) {
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="outline" size="sm" className={`bg-[#101010] text-white hover:bg-[#1c1c1c] ${synced ? "border-[#3a3a3a]" : "border-white/70"}`} onClick={() => setSynced(false)}>Reading</Button>
         <Button variant="outline" size="sm" className={`bg-[#101010] text-white hover:bg-[#1c1c1c] ${synced ? "border-white/70" : "border-[#3a3a3a]"}`} onClick={() => setSynced(true)}>Synced</Button>
-        <Button size="sm" className="bg-[#1c1c1c] text-white hover:bg-[#2a2a2a]" onClick={() => void fetchSynced()}>Find synced lyrics</Button>
+        {track && track.lyricAlts.length > 0 ? (
+          <select className="h-10 cursor-pointer rounded-md border border-[#3a3a3a] bg-[#101010] px-2 text-sm text-white" value={version} aria-label="Lyrics version" onChange={(event) => showVersion(event.target.value)}>
+            <option value="main">Main lyrics</option>
+            {track.lyricAlts.map((item) => (
+              <option key={item.label} value={item.label}>{item.label}</option>
+            ))}
+          </select>
+        ) : null}
       </div>
       {synced ? (
-        <div className="mt-4 space-y-2">
+        <div className="mt-3 space-y-2">
           <label className="flex items-center gap-3 text-sm text-muted-foreground">
-            Offset {offset > 0 ? "+" : ""}{offset.toFixed(1)}s
+            <span className="w-24 shrink-0 tabular-nums">Offset {offset > 0 ? "+" : ""}{offset.toFixed(1)}s</span>
             <Slider min={-8} max={8} step={0.1} value={[offset]} onValueChange={([value]) => {
               const next = value ?? 0
               setOffset(next)
               localStorage.setItem(offsetKey(trackId), String(next))
             }} aria-label="Lyric sync offset" />
           </label>
-          <p className="text-sm text-muted-foreground">Click the line being sung to stamp the current time. The active line stays highlighted.</p>
-          {draft.includes("[") ? (
-            <Button size="sm" className="bg-[#1c1c1c] text-white hover:bg-[#2a2a2a]" onClick={() => void bakeOffset()}>Bake offset into timestamps</Button>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm text-muted-foreground">Tap a line while it plays to stamp that moment.</p>
+            {version === "main" && draft.includes("[") ? (
+              <Button size="sm" className="bg-[#1c1c1c] text-white hover:bg-[#2a2a2a]" onClick={() => void bakeOffset()}>Bake offset</Button>
+            ) : null}
+          </div>
         </div>
       ) : null}
       {note ? <p className="mt-3 text-sm text-gold">{note}</p> : null}
-      <div ref={scrollerRef} data-wheel-scroll="" className="mt-4 min-h-0 flex-1 space-y-3 overflow-auto pr-2">
+      <div ref={scrollerRef} data-wheel-scroll="" className="mt-3 min-h-[40dvh] flex-1 space-y-2 overflow-y-auto overscroll-contain pr-2 lg:min-h-0">
         {lines.length === 0 ? <p className="text-2xl text-white/70">No lyrics for this track.</p> : null}
         {lines.map((line, index) => {
           const active = index === current
@@ -308,9 +315,9 @@ function LyricStage({ trackId }: { trackId: string }) {
               key={`${line.text}-${index}`}
               ref={active ? activeRef : undefined}
               type="button"
-              className={`block w-full cursor-pointer rounded-xl px-3 py-2 text-left transition ${active ? "bg-[#161616] text-4xl leading-tight font-semibold text-white md:text-5xl" : "text-2xl leading-snug text-white/55 hover:bg-[#101010] hover:text-white/80"}`}
+              className={`block w-full cursor-pointer rounded-xl px-3 py-2 text-left text-xl leading-snug transition sm:text-2xl ${active ? "bg-[#161616] font-semibold text-white" : "text-white/70 hover:bg-[#101010] hover:text-white"}`}
               onClick={() => {
-                if (synced) void mark(index)
+                if (synced && version === "main") void mark(index)
               }}
             >
               {line.text}

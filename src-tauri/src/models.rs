@@ -21,6 +21,8 @@ pub struct TrackDto {
     pub cover_path: Option<String>,
     pub lyrics: String,
     pub synced_lyrics: String,
+    #[serde(default)]
+    pub lyric_alts: Vec<LyricAlt>,
     pub gain: f32,
     pub missing: bool,
     pub added_at: i64,
@@ -51,6 +53,8 @@ pub struct UpdateTrack {
     #[serde(default)]
     pub synced_lyrics: Option<String>,
     #[serde(default)]
+    pub lyric_alts: Option<Vec<LyricAlt>>,
+    #[serde(default)]
     pub gain: Option<f32>,
     #[serde(default)]
     pub cover_source: Option<String>,
@@ -76,13 +80,31 @@ pub struct SavePlaylist {
     pub favorite: Option<bool>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LyricAlt {
+    pub label: String,
+    pub lyrics: String,
+    #[serde(default)]
+    pub synced_lyrics: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchHit {
     pub title: String,
     pub artist: String,
     pub album: String,
+    pub release_type: String,
     pub cover_url: Option<String>,
+    pub lyrics: Option<String>,
+    pub synced_lyrics: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LyricOption {
+    pub label: String,
     pub lyrics: Option<String>,
     pub synced_lyrics: Option<String>,
 }
@@ -100,6 +122,7 @@ pub struct FieldLookup {
 pub struct SearchReport {
     pub hits: Vec<SearchHit>,
     pub lookups: Vec<FieldLookup>,
+    pub lyric_options: Vec<LyricOption>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

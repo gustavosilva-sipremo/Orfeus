@@ -11,6 +11,7 @@ export type Track = {
   coverPath: string | null
   lyrics: string
   syncedLyrics: string
+  lyricAlts: LyricAlt[]
   gain: number
   missing: boolean
   addedAt: number
@@ -37,11 +38,24 @@ export type Playlist = {
   trackIds: string[]
 }
 
+export type LyricAlt = {
+  label: string
+  lyrics: string
+  syncedLyrics: string
+}
+
 export type SearchHit = {
   title: string
   artist: string
   album: string
+  releaseType: string
   coverUrl: string | null
+  lyrics: string | null
+  syncedLyrics: string | null
+}
+
+export type LyricOption = {
+  label: string
   lyrics: string | null
   syncedLyrics: string | null
 }
@@ -57,6 +71,7 @@ export type FieldLookup = {
 export type SearchReport = {
   hits: SearchHit[]
   lookups: FieldLookup[]
+  lyricOptions: LyricOption[]
 }
 
 export type PlaybackState = {

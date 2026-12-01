@@ -110,9 +110,9 @@ export function PlaylistView({ id }: { id: string }) {
 
   return (
     <section className="flex h-full min-h-0 flex-col">
-      <header className="flex flex-wrap items-end gap-3 px-4 py-4 sm:gap-4 sm:px-6 sm:py-5">
+      <header className="grid items-start gap-4 px-4 py-4 sm:px-6 sm:py-5 lg:grid-cols-[auto_minmax(0,1fr)]">
         <div
-          className={`flex w-44 shrink-0 flex-col items-center rounded-xl p-2 text-center ${coverDropping || coverArmed ? "ring-2 ring-white" : ""}`}
+          className={`flex w-full max-w-44 shrink-0 flex-col items-center rounded-xl border border-white/10 bg-black/30 p-3 text-center ${coverDropping || coverArmed ? "ring-2 ring-white" : ""}`}
           onClick={() => setCoverArmed(true)}
           onDragEnter={(event) => {
             event.preventDefault()
@@ -123,7 +123,7 @@ export function PlaylistView({ id }: { id: string }) {
           onDrop={(event) => void dropCover(event)}
         >
           <button type="button" onClick={() => void changeCover().catch(showError)} className="cursor-pointer">
-            <Cover path={playlist.coverPath} className="size-36 rounded-xl" />
+            <Cover path={playlist.coverPath} className="size-32 rounded-xl sm:size-36" />
           </button>
           <p className="mt-2 text-xs text-muted-foreground">Click here, then Ctrl+V, or drop an image.</p>
           <div className="mt-2 flex gap-2">
@@ -132,7 +132,7 @@ export function PlaylistView({ id }: { id: string }) {
           </div>
         </div>
         <CoverPicker open={savedOpen} onOpenChange={setSavedOpen} onPick={(path) => void savePlaylist({ id, coverSource: path }).catch(showError)} />
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0">
           <p className="text-xs tracking-[0.22em] text-gold uppercase">Playlist</p>
           <Input
             value={shownName}
@@ -141,12 +141,11 @@ export function PlaylistView({ id }: { id: string }) {
               const next = shownName.trim()
               if (next && next !== playlist.name) void savePlaylist({ id: playlist.id, name: next }).catch(showError)
             }}
-            className="serif mt-1 h-auto border-transparent bg-transparent px-0 text-4xl focus-visible:ring-0"
+            className="serif mt-1 h-auto border-transparent bg-transparent px-0 text-3xl focus-visible:ring-0 sm:text-4xl"
             maxLength={80}
           />
           <p className="text-base text-muted-foreground">{ordered.length} tracks · {tally(ordered)}</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
+          <div className="mt-4 flex flex-wrap gap-2">
           <Button onClick={() => void playTracks(ordered, 0, playlist.loopMode, playlist.id)} disabled={!ordered.length}>
             <Play className="size-5" />
             Play
@@ -166,6 +165,7 @@ export function PlaylistView({ id }: { id: string }) {
           <Button variant="ghost" onClick={() => void deletePlaylist(playlist.id).catch(showError)} aria-label="Delete playlist">
             <Trash2 className="size-5" />
           </Button>
+          </div>
         </div>
       </header>
       <BurnDialog open={burnOpen} trackIds={ordered.map((track) => track.id)} onOpenChange={setBurnOpen} />

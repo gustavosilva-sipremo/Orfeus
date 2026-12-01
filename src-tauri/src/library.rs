@@ -11,7 +11,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use walkdir::WalkDir;
 
 use crate::models::{
-    CoverDto, CoverHolder, ImportProgress, ImportReport, PlaylistDto, SavePlaylist, ShelfDto,
+    CoverDto, CoverHolder, ImportProgress, ImportReport, LyricAlt, PlaylistDto, SavePlaylist, ShelfDto,
     TrackDto, UpdateTrack, WatchedFolder,
 };
 use crate::tags;
@@ -271,9 +271,11 @@ pub fn update_track(state: State<AppState>, input: UpdateTrack) -> Result<TrackD
         }
     }
     let synced = input.synced_lyrics.unwrap_or(current.synced_lyrics.clone());
+    let alts = input.lyric_alts.unwrap_or(current.lyric_alts.clone());
+    let alts_json = serde_json::to_string(&alts).map_err(|err| err.to_string())?;
     let gain = finite_unit(input.gain.unwrap_or(current.gain), 1.0);
     conn.execute(
-        "UPDATE tracks SET title = ?1, artist = ?2, album = ?3, lyrics = ?4, cover_path = ?5, synced_lyrics = ?6, gain = ?7 WHERE id = ?8",
+        "UPDATE tracks SET title = ?1, artist = ?2, album = ?3, lyrics = ?4, cover_path = ?5, synced_lyrics = ?6, gain = ?7, lyric_alts = ?8 WHERE id = ?9",
         params![
             title,
             input.artist.trim(),
@@ -282,6 +284,7 @@ pub fn update_track(state: State<AppState>, input: UpdateTrack) -> Result<TrackD
             cover_path,
             synced,
             gain,
+            alts_json,
             input.id,
         ],
     )
@@ -520,7 +523,7 @@ pub fn move_playlist_track(
 pub fn query_tracks(conn: &Connection) -> Result<Vec<TrackDto>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, path, storage, title, artist, album, duration_ms, cover_path, lyrics, synced_lyrics, gain, missing, added_at, shelf_id
+            "SELECT id, path, storage, title, artist, album, duration_ms, cover_path, lyrics, synced_lyrics, gain, missing, added_at, shelf_id, lyric_alts
              FROM tracks WHERE deleted_at IS NULL ORDER BY sort_index ASC, added_at DESC, title COLLATE NOCASE",
         )
         .map_err(|err| err.to_string())?;
@@ -534,7 +537,7 @@ pub fn query_tracks(conn: &Connection) -> Result<Vec<TrackDto>, String> {
 fn query_trash(conn: &Connection) -> Result<Vec<TrackDto>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, path, storage, title, artist, album, duration_ms, cover_path, lyrics, synced_lyrics, gain, missing, added_at, shelf_id
+            "SELECT id, path, storage, title, artist, album, duration_ms, cover_path, lyrics, synced_lyrics, gain, missing, added_at, shelf_id, lyric_alts
              FROM tracks WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, title COLLATE NOCASE",
         )
         .map_err(|err| err.to_string())?;
@@ -655,7 +658,7 @@ fn shelf_exists(conn: &Connection, id: &str) -> Result<bool, String> {
 
 pub fn query_track(conn: &Connection, id: &str) -> Result<Option<TrackDto>, String> {
     conn.query_row(
-        "SELECT id, path, storage, title, artist, album, duration_ms, cover_path, lyrics, synced_lyrics, gain, missing, added_at, shelf_id
+        "SELECT id, path, storage, title, artist, album, duration_ms, cover_path, lyrics, synced_lyrics, gain, missing, added_at, shelf_id, lyric_alts
          FROM tracks WHERE id = ?1",
         [id],
         map_track,
@@ -1216,6 +1219,10 @@ fn refresh_missing(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
+fn parse_lyric_alts(raw: String) -> Vec<LyricAlt> {
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
 fn map_track(row: &rusqlite::Row<'_>) -> rusqlite::Result<TrackDto> {
     let path: String = row.get(1)?;
     let size_bytes = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
@@ -1234,6 +1241,7 @@ fn map_track(row: &rusqlite::Row<'_>) -> rusqlite::Result<TrackDto> {
         missing: row.get::<_, i64>(11)? != 0,
         added_at: row.get(12)?,
         shelf_id: row.get(13)?,
+        lyric_alts: parse_lyric_alts(row.get(14).unwrap_or_default()),
         size_bytes,
     })
 }

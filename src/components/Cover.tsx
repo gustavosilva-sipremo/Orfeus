@@ -93,31 +93,21 @@ function EmptyCover({ className, style }: { className?: string; style?: CSSPrope
 function deviceEdge(image: HTMLImageElement) {
   const css = Math.max(image.clientWidth, image.clientHeight)
   if (css < 8) return 0
-  const pixels = Math.round(css * Math.min(window.devicePixelRatio || 1, 2))
-  return Math.min(1600, Math.ceil(pixels / 16) * 16)
+  const pixels = Math.round(css * Math.min(window.devicePixelRatio || 1, 3))
+  return Math.min(1600, Math.max(512, Math.ceil(pixels / 16) * 16))
 }
 
 function drawFit(image: HTMLImageElement, maxEdge: number) {
-  let width = image.naturalWidth
-  let height = image.naturalHeight
-  if (!width || !height || Math.max(width, height) <= maxEdge * 2) return null
-  let source: CanvasImageSource = image
-  const first = document.createElement("canvas")
-  const second = document.createElement("canvas")
-  let target = first
-  while (Math.max(width, height) / 2 > maxEdge) {
-    width = Math.max(1, Math.round(width / 2))
-    height = Math.max(1, Math.round(height / 2))
-    const ctx = paint(target, source, width, height)
-    if (!ctx) return null
-    source = target
-    target = target === first ? second : first
-  }
-  const scale = maxEdge / Math.max(width, height)
-  const ctx = paint(target, source, Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)))
+  const width = image.naturalWidth
+  const height = image.naturalHeight
+  const longest = Math.max(width, height)
+  if (!width || !height || longest <= maxEdge) return null
+  const scale = maxEdge / longest
+  const canvas = document.createElement("canvas")
+  const ctx = paint(canvas, image, Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)))
   if (!ctx) return null
   try {
-    return target.toDataURL("image/jpeg", 0.92)
+    return canvas.toDataURL("image/jpeg", 0.92)
   } catch {
     return null
   }

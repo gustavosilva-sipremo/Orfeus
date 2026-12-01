@@ -12,6 +12,7 @@ export const previewTracks: Track[] = [
     coverPath: null,
     lyrics: "Desci cantando até onde a luz se rompe.\nA pedra guardava o nome dela em ouro fino.",
     syncedLyrics: "[00:02.00]Desci cantando até onde a luz se rompe.\n[00:08.00]A pedra guardava o nome dela em ouro fino.",
+    lyricAlts: [{ label: "English", lyrics: "I went down singing to where the light breaks.", syncedLyrics: "" }],
     gain: 1,
     missing: false,
     addedAt: 1,
@@ -29,6 +30,7 @@ export const previewTracks: Track[] = [
     coverPath: null,
     lyrics: "A corda treme e o rio responde.\nNada aqui pede pressa.",
     syncedLyrics: "",
+    lyricAlts: [],
     gain: 0.65,
     missing: false,
     addedAt: 2,
@@ -46,6 +48,7 @@ export const previewTracks: Track[] = [
     coverPath: null,
     lyrics: "",
     syncedLyrics: "",
+    lyricAlts: [],
     gain: 1,
     missing: true,
     addedAt: 3,
@@ -81,6 +84,7 @@ export function previewSearch(title: string, artist: string): SearchReport {
         title: title.trim() || "Eurídice",
         artist: artist.trim() || "Orfeus",
         album: "Rachadura",
+        releaseType: "Album",
         coverUrl: previewCover,
         lyrics: "Desci cantando até onde a luz se rompe.\nCada rachadura acendia um verso.",
         syncedLyrics: "[00:01.20]Desci cantando até onde a luz se rompe.\n[00:06.40]Cada rachadura acendia um verso.",
@@ -90,6 +94,13 @@ export function previewSearch(title: string, artist: string): SearchReport {
       { field: "metadata", outcome: "found", detail: "1 catalog match." },
       { field: "cover", outcome: "found", detail: "Cover art was saved from the catalog." },
       { field: "lyrics", outcome: "found", detail: "Timed lyrics are available." },
+    ],
+    lyricOptions: [
+      {
+        label: "Rachadura",
+        lyrics: "Desci cantando até onde a luz se rompe.\nCada rachadura acendia um verso.",
+        syncedLyrics: "[00:01.20]Desci cantando até onde a luz se rompe.\n[00:06.40]Cada rachadura acendia um verso.",
+      },
     ],
   }
 }

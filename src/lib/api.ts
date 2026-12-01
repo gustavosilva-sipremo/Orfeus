@@ -9,6 +9,7 @@ import type {
   SavedCover,
   WatchedFolder,
   LoopMode,
+  LyricAlt,
   OpticalDrive,
   PlaybackState,
   Playlist,
@@ -73,6 +74,7 @@ export function updateTrack(input: {
   album: string
   lyrics: string
   syncedLyrics?: string
+  lyricAlts?: LyricAlt[]
   gain?: number
   coverSource?: string | null
   clearCover?: boolean
@@ -201,8 +203,8 @@ export function movePlaylistTrack(playlistId: string, trackId: string, direction
   return call<Playlist>("move_playlist_track", { playlistId, trackId, direction })
 }
 
-export function searchMetadata(title: string, artist: string) {
-  return call<SearchReport>("search_metadata", { title, artist })
+export function searchMetadata(title: string, artist: string, album = "", kind = "") {
+  return call<SearchReport>("search_metadata", { title, artist, album, kind })
 }
 
 export function fetchCover(url: string) {

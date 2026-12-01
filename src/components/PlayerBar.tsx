@@ -77,7 +77,7 @@ export function PlayerBar() {
           </div>
           <QueueSide scope={playScope} onScope={(scope) => void setPlayScope(scope)} loopMode={loopMode} onLoop={() => void cycleLoop()} disabled={disabled} />
           <Hint label={`Speed ${rateLabel(rate)}`} detail="Each click moves through 1×, faster, reverse, and half speed.">
-            <Button variant="outline" size="sm" className="min-w-12 px-2 tabular-nums" onClick={() => void cycleRate()} disabled={disabled} aria-label={`Speed ${rateLabel(rate)}`}>
+            <Button variant="outline" size="icon" className="tabular-nums text-xs" onClick={() => void cycleRate()} disabled={disabled} aria-label={`Speed ${rateLabel(rate)}`}>
               {rateLabel(rate)}
             </Button>
           </Hint>

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use tauri::State;
 
-use crate::models::{FieldLookup, SearchHit, SearchReport};
+use crate::models::{FieldLookup, LyricOption, SearchHit, SearchReport};
 use crate::util;
 use crate::AppState;
 
@@ -24,18 +24,28 @@ pub async fn search_metadata(
     state: State<'_, AppState>,
     title: String,
     artist: String,
+    album: Option<String>,
+    kind: Option<String>,
 ) -> Result<SearchReport, String> {
     let title = title.trim().to_string();
     let artist = artist.trim().to_string();
-    if title.is_empty() && artist.is_empty() {
-        return Err("Enter a title or an artist to search.".into());
+    let album = album.unwrap_or_default().trim().to_string();
+    let kind = kind.unwrap_or_default().trim().to_string();
+    if title.is_empty() && artist.is_empty() && album.is_empty() {
+        return Err("Enter a title, an artist, or an album to search.".into());
     }
-    let key = format!("{}|{}", title.to_lowercase(), artist.to_lowercase());
+    let key = format!(
+        "{}|{}|{}|{}",
+        title.to_lowercase(),
+        artist.to_lowercase(),
+        album.to_lowercase(),
+        kind.to_lowercase()
+    );
     let _gate = SEARCH_GATE.lock().await;
     if let Some(report) = cache_get(&key) {
         return Ok(report);
     }
-    let report = search_sources(&state, &title, &artist).await?;
+    let report = search_sources(&state, &title, &artist, &album, &kind).await?;
     cache_put(&key, report.clone());
     Ok(report)
 }
@@ -44,9 +54,11 @@ async fn search_sources(
     state: &AppState,
     title: &str,
     artist: &str,
+    album: &str,
+    kind: &str,
 ) -> Result<SearchReport, String> {
     let client = http_client()?;
-    let (recordings, mb_err) = match musicbrainz(&client, title, artist).await {
+    let (recordings, mb_err) = match musicbrainz(&client, title, artist, album, kind).await {
         Ok(items) => (items, None),
         Err(err) => {
             eprintln!("orfeus musicbrainz: {err}");
@@ -68,6 +80,7 @@ async fn search_sources(
             title: recording.title,
             artist: recording.artist,
             album: recording.album,
+            release_type: recording.release_type,
             cover_url: None,
             lyrics: None,
             synced_lyrics: None,
@@ -87,27 +100,44 @@ async fn search_sources(
         hit.cover_url = cover.path;
         hits.push(hit);
     }
-    let lyric_text = lyrics.into_iter().next().map(|lyric| {
-        let synced = lyric.synced_lyrics.filter(|value| value.contains('['));
-        let text = synced
-            .as_deref()
-            .map(strip_lrc)
-            .filter(|value| !value.trim().is_empty())
-            .or(lyric.plain_lyrics);
+    let lyric_options = lyrics
+        .iter()
+        .filter_map(|lyric| {
+            let synced = lyric.synced_lyrics.clone().filter(|value| value.contains('['));
+            let text = synced
+                .as_deref()
+                .map(strip_lrc)
+                .filter(|value| !value.trim().is_empty())
+                .or(lyric.plain_lyrics.clone());
+            if text.is_none() && synced.is_none() {
+                return None;
+            }
+            let label = lyric
+                .album_name
+                .clone()
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| lyric.track_name.clone());
+            Some(LyricOption {
+                label,
+                lyrics: text,
+                synced_lyrics: synced,
+            })
+        })
+        .collect::<Vec<_>>();
+    let lyric_text = lyric_options.first().map(|lyric| {
         (
-            lyric.track_name,
-            lyric.artist_name,
-            lyric.album_name,
-            text,
-            synced,
+            lyric.label.clone(),
+            lyric.lyrics.clone(),
+            lyric.synced_lyrics.clone(),
         )
     });
-    if let Some((track_name, artist_name, album_name, text, synced)) = lyric_text {
+    if let Some((album_name, text, synced)) = lyric_text {
         if hits.is_empty() {
             let mut hit = SearchHit {
-                title: track_name,
-                artist: artist_name,
-                album: album_name.unwrap_or_default(),
+                title: title.to_string(),
+                artist: artist.to_string(),
+                album: album_name,
+                release_type: String::new(),
                 cover_url: None,
                 lyrics: text,
                 synced_lyrics: synced,
@@ -122,16 +152,14 @@ async fn search_sources(
         } else {
             let index = hits
                 .iter()
-                .position(|hit| eq_loose(&hit.title, &track_name))
+                .position(|hit| eq_loose(&hit.title, title))
                 .unwrap_or(0);
             if let Some(text) = text {
                 hits[index].lyrics = Some(text);
             }
             hits[index].synced_lyrics = synced;
-            if hits[index].album.is_empty() {
-                if let Some(album) = album_name {
-                    hits[index].album = album;
-                }
+            if hits[index].album.is_empty() && !album_name.is_empty() {
+                hits[index].album = album_name;
             }
         }
     }
@@ -142,7 +170,11 @@ async fn search_sources(
         cover_failed,
         &cover_notes,
     );
-    Ok(SearchReport { hits, lookups })
+    Ok(SearchReport {
+        hits,
+        lookups,
+        lyric_options,
+    })
 }
 
 fn build_lookups(
@@ -382,6 +414,22 @@ fn best_album(releases: &[MbRelease]) -> String {
                 .and_then(|release| release.title.clone())
         })
         .or_else(|| releases.first().and_then(|release| release.title.clone()))
+        .unwrap_or_default()
+}
+
+fn release_kind(releases: &[MbRelease]) -> String {
+    let chosen = releases
+        .iter()
+        .find(|release| release.status.as_deref() == Some("Official") && is_album(release))
+        .or_else(|| {
+            releases
+                .iter()
+                .find(|release| release.status.as_deref() == Some("Official"))
+        })
+        .or_else(|| releases.first());
+    chosen
+        .and_then(|release| release.release_group.as_ref())
+        .and_then(|group| group.primary_type.clone())
         .unwrap_or_default()
 }
 
@@ -684,12 +732,12 @@ struct RecordingHit {
     title: String,
     artist: String,
     album: String,
+    release_type: String,
     releases: Vec<MbRelease>,
 }
 
 struct LyricHit {
     track_name: String,
-    artist_name: String,
     album_name: Option<String>,
     plain_lyrics: Option<String>,
     synced_lyrics: Option<String>,
@@ -699,6 +747,8 @@ async fn musicbrainz(
     client: &reqwest::Client,
     title: &str,
     artist: &str,
+    album: &str,
+    kind: &str,
 ) -> Result<Vec<RecordingHit>, String> {
     let mut query = Vec::new();
     if !title.is_empty() {
@@ -706,6 +756,14 @@ async fn musicbrainz(
     }
     if !artist.is_empty() {
         query.push(format!("artist:\"{}\"", lucene(artist)));
+    }
+    if !album.is_empty() {
+        query.push(format!("release:\"{}\"", lucene(album)));
+    }
+    match kind {
+        "Album" | "Single" | "EP" => query.push(format!("primarytype:{}", kind.to_lowercase())),
+        "Live" => query.push("secondarytype:live".into()),
+        _ => {}
     }
     let query = query.join(" AND ");
     let response = send_retry(
@@ -738,6 +796,7 @@ async fn musicbrainz(
                 title: recording.title,
                 artist,
                 album: best_album(&releases),
+                release_type: release_kind(&releases),
                 releases,
             }
         })
@@ -764,7 +823,6 @@ async fn lrclib(
         .take(5)
         .map(|item| LyricHit {
             track_name: item.track_name,
-            artist_name: item.artist_name,
             album_name: item.album_name,
             plain_lyrics: item.plain_lyrics,
             synced_lyrics: item.synced_lyrics,
@@ -920,6 +978,7 @@ struct LrcItem {
     #[serde(rename = "trackName")]
     track_name: String,
     #[serde(rename = "artistName")]
+    #[allow(dead_code)]
     artist_name: String,
     #[serde(rename = "albumName")]
     album_name: Option<String>,
