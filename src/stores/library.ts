@@ -28,6 +28,7 @@ type LibraryState = {
   lastExportDir: string | null
   editingId: string | null
   view: View
+  arrival: View | null
   init: () => Promise<void>
   refresh: () => Promise<void>
   setView: (view: View) => void
@@ -78,6 +79,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
   lastExportDir: null,
   editingId: null,
   view: { kind: "library", id: "preview-shelf" },
+  arrival: null,
   init: async () => {
     if (!api.desktop()) {
       set({
@@ -101,7 +103,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       set({ ready: true, error: message(error) })
     }
   },
-  setView: (view) => set({ view }),
+  setView: (view) => set({ view, arrival: null }),
   setEditingId: (editingId) => set({ editingId }),
   dismiss: () => set({ notice: null, error: null }),
   setBusy: (busy) => set({ busy }),
@@ -248,6 +250,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
         id: `preview-${Date.now()}`,
         name,
         coverPath: null,
+        backgroundPath: null,
         loopMode: "off",
         createdAt: Date.now(),
         favorite: false,
@@ -272,7 +275,8 @@ export const useLibrary = create<LibraryState>((set, get) => ({
             name: input.name ?? playlist.name,
             loopMode: input.loopMode ?? playlist.loopMode,
             favorite: input.favorite ?? playlist.favorite,
-            coverPath: input.clearCover ? null : playlist.coverPath,
+            coverPath: input.clearCover ? null : (input.coverSource ?? playlist.coverPath),
+            backgroundPath: input.clearBackground ? null : (input.backgroundSource ?? playlist.backgroundPath),
             trackIds: input.trackIds ?? playlist.trackIds,
           }
         }),

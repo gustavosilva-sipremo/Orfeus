@@ -36,6 +36,8 @@ pub struct PlaylistDto {
     pub id: String,
     pub name: String,
     pub cover_path: Option<String>,
+    #[serde(default)]
+    pub background_path: Option<String>,
     pub loop_mode: String,
     pub created_at: i64,
     pub favorite: bool,
@@ -74,6 +76,10 @@ pub struct SavePlaylist {
     pub cover_source: Option<String>,
     #[serde(default)]
     pub clear_cover: bool,
+    #[serde(default)]
+    pub background_source: Option<String>,
+    #[serde(default)]
+    pub clear_background: bool,
     #[serde(default)]
     pub track_ids: Option<Vec<String>>,
     #[serde(default)]

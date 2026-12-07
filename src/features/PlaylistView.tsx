@@ -9,6 +9,7 @@ import { BurnDialog } from "@/features/BurnDialog"
 import { ExtractDialog } from "@/features/ExtractDialog"
 import { CoverPicker } from "@/features/CoverPicker"
 import { TrackBrowse } from "@/features/TrackBrowse"
+import { isBuiltinBackground } from "@/lib/appearance"
 import * as api from "@/lib/api"
 import { imageFileFromList, imageFromClipboard, isImagePath, stageImageFile, watchCoverDrop } from "@/lib/covers"
 import { artistLabel, formatDuration, loopHint, loopLabel, nextLoop, sourceLabel, tally } from "@/lib/format"
@@ -36,6 +37,7 @@ export function PlaylistView({ id }: { id: string }) {
   }, [playlist?.id, playlist?.name])
   const [picked, setPicked] = useState<string[]>([])
   const [savedOpen, setSavedOpen] = useState(false)
+  const [backgroundOpen, setBackgroundOpen] = useState(false)
   const [coverDropping, setCoverDropping] = useState(false)
   const [burnOpen, setBurnOpen] = useState(false)
   const [extractOpen, setExtractOpen] = useState(false)
@@ -125,13 +127,24 @@ export function PlaylistView({ id }: { id: string }) {
           <button type="button" onClick={() => void changeCover().catch(showError)} className="cursor-pointer">
             <Cover path={playlist.coverPath} className="size-32 rounded-xl sm:size-36" />
           </button>
-          <p className="mt-2 text-xs text-muted-foreground">Click here, then Ctrl+V, or drop an image.</p>
           <div className="mt-2 flex gap-2">
             <Button variant="outline" size="sm" onClick={() => void changeCover().catch(showError)}>File</Button>
             <Button variant="ghost" size="sm" onClick={() => setSavedOpen(true)}>Saved</Button>
           </div>
         </div>
         <CoverPicker open={savedOpen} onOpenChange={setSavedOpen} onPick={(path) => void savePlaylist({ id, coverSource: path }).catch(showError)} />
+        <CoverPicker
+          open={backgroundOpen}
+          onOpenChange={setBackgroundOpen}
+          title="Playlist background"
+          includeDefault
+          onPick={(path) => {
+            const save = isBuiltinBackground(path)
+              ? savePlaylist({ id, clearBackground: true })
+              : savePlaylist({ id, backgroundSource: path })
+            void save.catch(showError)
+          }}
+        />
         <div className="min-w-0">
           <p className="text-xs tracking-[0.22em] text-gold uppercase">Playlist</p>
           <Input
@@ -146,6 +159,7 @@ export function PlaylistView({ id }: { id: string }) {
           />
           <p className="text-base text-muted-foreground">{ordered.length} tracks · {tally(ordered)}</p>
           <div className="mt-4 flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => setBackgroundOpen(true)}>Background</Button>
           <Button onClick={() => void playTracks(ordered, 0, playlist.loopMode, playlist.id)} disabled={!ordered.length}>
             <Play className="size-5" />
             Play

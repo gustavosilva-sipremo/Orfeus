@@ -51,7 +51,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     if (lockRef.current || sameView(shown, next)) return false
     lockRef.current = true
     setPendingView(next)
-    useLibrary.setState({ sectionReady: false, sectionHold: true })
+    useLibrary.setState({ arrival: next, sectionReady: false, sectionHold: true })
     window.clearTimeout(timerRef.current)
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches
     timerRef.current = window.setTimeout(() => {

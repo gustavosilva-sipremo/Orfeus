@@ -138,6 +138,7 @@ fn ensure_shelves(conn: &Connection) -> Result<(), String> {
             .map_err(|err| err.to_string())?;
     }
     ensure_column(conn, "playlists", "favorite", "INTEGER NOT NULL DEFAULT 0")?;
+    ensure_column(conn, "playlists", "background_path", "TEXT")?;
     Ok(())
 }
 

@@ -12,6 +12,8 @@ const AUDIO_LIMIT_MS: i64 = 80 * 60 * 1000;
 const AUDIO_TRACKS: usize = 99;
 const CD_BYTES: u64 = 680 * 1_000_000;
 const DVD_BYTES: u64 = 4_500 * 1_000_000;
+const PCM_SECTOR: u64 = 2352;
+const PCM_MIN: u64 = 300 * PCM_SECTOR;
 
 #[cfg(target_os = "linux")]
 #[derive(Deserialize)]
@@ -172,7 +174,10 @@ fn burn(app: &AppHandle, dir: &Path, kind: &str, device: &str, jobs: &[Job]) -> 
                 .output()
                 .map_err(|err| format!("Install ffmpeg to burn an audio CD.\n\n{err}"))?;
             if !output.status.success() {
-                return Err(with_output(&format!("Could not prepare {}.", job.title), &output));
+                return Err(with_output(
+                    &format!("Could not prepare {}.", job.title),
+                    &output,
+                ));
             }
             wav
         } else {
@@ -184,11 +189,14 @@ fn burn(app: &AppHandle, dir: &Path, kind: &str, device: &str, jobs: &[Job]) -> 
     if let Some(reason) = media_mismatch(kind, &medium.family) {
         return Err(reason);
     }
-    release_drive(device);
     if kind == "audio" {
         let wavs: Vec<PathBuf> = maps.into_iter().map(|(source, _)| source).collect();
+        if !cfg!(windows) {
+            release_drive(device);
+        }
         return burn_audio(device, medium.state, &wavs);
     }
+    release_drive(device);
     let mut args = vec!["-outdev".into(), burn_target(device)];
     if medium.state == Medium::Written {
         args.push("-blank".into());
@@ -203,33 +211,108 @@ fn burn(app: &AppHandle, dir: &Path, kind: &str, device: &str, jobs: &[Job]) -> 
     args.push("-commit".into());
     match run_xorriso(&args) {
         Ok(()) => Ok(()),
-        Err(message) if medium.state == Medium::Written && blank_failure(&message) => Err(not_erasable("disc")),
+        Err(message) if medium.state == Medium::Written && blank_failure(&message) => {
+            Err(not_erasable("disc"))
+        }
         Err(message) => Err(message),
     }
 }
 
 fn burn_audio(device: &str, medium: Medium, wavs: &[PathBuf]) -> Result<(), String> {
-    let mut args = vec!["-outdev".into(), burn_target(device)];
-    if medium == Medium::Written {
-        args.push("-blank".into());
-        args.push("as_needed".into());
+    #[cfg(windows)]
+    {
+        return burn_audio_windows(device, medium, wavs);
     }
-    args.extend(["-padding".into(), "0".into(), "-audio".into()]);
+    #[cfg(not(windows))]
+    {
+        burn_audio_cdrskin(device, medium, wavs)
+    }
+}
+
+fn cdrskin_args(device: &str, medium: Medium, wavs: &[PathBuf]) -> Vec<String> {
+    let mut args = vec!["gracetime=0".into(), format!("dev={device}")];
+    if medium == Medium::Written {
+        args.push("blank=as_needed".into());
+    }
+    args.extend(["-v".into(), "-tao".into(), "-audio".into(), "-pad".into()]);
     for wav in wavs {
         args.push(wav.to_string_lossy().into_owned());
     }
-    args.push("-commit".into());
-    run_xorriso(&args).map_err(|message| {
-        if blank_failure(&message) {
-            not_erasable("CD")
-        } else {
-            message
-        }
-    })
+    args
+}
+
+fn burn_audio_cdrskin(device: &str, medium: Medium, wavs: &[PathBuf]) -> Result<(), String> {
+    let args = cdrskin_args(device, medium, wavs);
+    let output = crate::util::command("cdrskin")
+        .args(&args)
+        .output()
+        .map_err(|err| {
+            format!(
+                "Install cdrskin to burn an audio CD. On Arch, the package is libburn.\n\n{err}"
+            )
+        })?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let message = full_failure(&command_text(&output));
+    if medium == Medium::Written && blank_failure(&message) {
+        Err(not_erasable("CD"))
+    } else {
+        Err(message)
+    }
+}
+
+fn padded_pcm_len(len: u64) -> u64 {
+    let mut target = len.max(PCM_MIN);
+    let rem = target % PCM_SECTOR;
+    if rem != 0 {
+        target += PCM_SECTOR - rem;
+    }
+    target
+}
+
+fn pad_pcm_file(path: &Path) -> Result<(), String> {
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|err| err.to_string())?;
+    let len = file.metadata().map_err(|err| err.to_string())?.len();
+    let target = padded_pcm_len(len);
+    if target > len {
+        file.set_len(target).map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn wav_to_padded_pcm(wav: &Path, pcm: &Path) -> Result<(), String> {
+    let output = crate::util::command("ffmpeg")
+        .args(["-y", "-i"])
+        .arg(wav)
+        .args([
+            "-f",
+            "s16le",
+            "-acodec",
+            "pcm_s16le",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+        ])
+        .arg(pcm)
+        .output()
+        .map_err(|err| format!("Install ffmpeg to burn an audio CD.\n\n{err}"))?;
+    if !output.status.success() || !pcm.is_file() {
+        return Err(with_output("Could not prepare an audio track.", &output));
+    }
+    pad_pcm_file(pcm)
 }
 
 fn not_erasable(kind: &str) -> String {
-    format!("This disc already has data and cannot be erased. Use a blank {kind} or a rewritable one.")
+    format!(
+        "This disc already has data and cannot be erased. Use a blank {kind} or a rewritable one."
+    )
 }
 
 fn command_text(output: &std::process::Output) -> String {
@@ -282,7 +365,10 @@ fn medium_state(device: &str) -> Result<SeenDisc, String> {
 }
 
 fn media_family(text: &str) -> String {
-    let Some(line) = text.lines().find(|line| line.to_lowercase().contains("media current")) else {
+    let Some(line) = text
+        .lines()
+        .find(|line| line.to_lowercase().contains("media current"))
+    else {
         return String::new();
     };
     let lower = line.to_lowercase();
@@ -306,14 +392,17 @@ fn media_mismatch(kind: &str, family: &str) -> Option<String> {
 }
 
 fn release_drive(device: &str) {
-    if !cfg!(windows) {
+    if cfg!(windows) {
+        let Some(letter) = drive_letter(device) else {
+            return;
+        };
+        let _ = crate::util::command("mountvol")
+            .args([format!("{letter}:"), "/p".into()])
+            .output();
         return;
     }
-    let Some(letter) = drive_letter(device) else {
-        return;
-    };
-    let _ = crate::util::command("mountvol")
-        .args([format!("{letter}:"), "/p".into()])
+    let _ = crate::util::command("udisksctl")
+        .args(["unmount", "-b", device])
         .output();
 }
 
@@ -324,7 +413,10 @@ fn classify_medium(text: &str, success: bool) -> Result<Medium, String> {
         || lower.contains("cannot load")
         || lower.contains("no such device")
     {
-        return Err(with_text("Put a disc in the drive and close the tray.", text));
+        return Err(with_text(
+            "Put a disc in the drive and close the tray.",
+            text,
+        ));
     }
     if lower.contains("is blank") {
         return Ok(Medium::Blank);
@@ -340,7 +432,10 @@ fn classify_medium(text: &str, success: bool) -> Result<Medium, String> {
 
 fn blank_failure(message: &str) -> bool {
     let lower = message.to_lowercase();
-    lower.contains("blank") || lower.contains("not empty") || lower.contains("medium not writable")
+    lower.contains("blank")
+        || lower.contains("not empty")
+        || lower.contains("medium not writable")
+        || lower.contains("not erasable")
 }
 
 fn run_xorriso(args: &[String]) -> Result<(), String> {
@@ -554,7 +649,11 @@ pub fn list_drives() -> Result<Vec<OpticalDrive>, String> {
 }
 
 #[tauri::command]
-pub fn read_disc(app: AppHandle, state: tauri::State<'_, AppState>, device: String) -> Result<String, String> {
+pub fn read_disc(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    device: String,
+) -> Result<String, String> {
     if !device_ok(&device) {
         return Err("Choose an optical drive from the list.".into());
     }
@@ -600,24 +699,32 @@ pub fn read_disc(app: AppHandle, state: tauri::State<'_, AppState>, device: Stri
 }
 
 fn audio_track_count(device: &str) -> Result<Option<usize>, String> {
-    if let Some(count) = windows_cdda_count(device) {
-        return Ok(count);
+    #[cfg(windows)]
+    {
+        return windows_audio_track_count(device);
     }
-    let output = crate::util::command("cdparanoia")
-        .args(["-Q", "-d", device])
-        .output();
-    let Ok(output) = output else {
-        return Ok(None);
-    };
-    let text = command_text(&output);
-    let count = cdda_tracks(&text);
-    if count > 0 {
-        return Ok(Some(count));
+    #[cfg(not(windows))]
+    {
+        let output = crate::util::command("cdparanoia")
+            .args(["-Q", "-d", device])
+            .output();
+        let Ok(output) = output else {
+            return Ok(None);
+        };
+        let text = command_text(&output);
+        let count = cdda_tracks(&text);
+        if count > 0 {
+            return Ok(Some(count));
+        }
+        if text.to_lowercase().contains("unable to open") || text.to_lowercase().contains("no disc")
+        {
+            return Err(with_text(
+                "Put a disc in the drive and close the tray.",
+                &text,
+            ));
+        }
+        Ok(None)
     }
-    if text.to_lowercase().contains("unable to open") || text.to_lowercase().contains("no disc") {
-        return Err(with_text("Put a disc in the drive and close the tray.", &text));
-    }
-    Ok(None)
 }
 
 fn cdda_tracks(text: &str) -> usize {
@@ -637,85 +744,94 @@ fn cdda_tracks(text: &str) -> usize {
         .count()
 }
 
+#[cfg(not(windows))]
+fn windows_root(_device: &str) -> Option<PathBuf> {
+    None
+}
+
+#[cfg(windows)]
 fn windows_root(device: &str) -> Option<PathBuf> {
-    if !cfg!(windows) {
-        return None;
+    if let Some(letter) = drive_letter(device) {
+        return Some(PathBuf::from(format!(r"{letter}:\")));
     }
-    drive_letter(device).map(|letter| PathBuf::from(format!(r"{letter}:\")))
-}
-
-fn windows_cdda_count(device: &str) -> Option<Option<usize>> {
-    let root = windows_root(device)?;
-    if !root.is_dir() {
-        return Some(None);
-    }
-    let count = (1..=AUDIO_TRACKS)
-        .take_while(|index| root.join(format!("Track{index:02}.cda")).is_file())
-        .count();
-    Some((count > 0).then_some(count))
-}
-
-fn rip_cdda(app: &AppHandle, device: &str, count: usize, dir: &Path) -> Result<Vec<PathBuf>, String> {
-    if let Some(root) = windows_root(device) {
-        return rip_cda_files(app, &root, count, dir);
-    }
-    let mut files = Vec::new();
-    for index in 1..=count {
-        let _ = app.emit("disc://progress", format!("Reading track {index} of {count}"));
-        let wav = dir.join(format!("{index:02}.wav"));
-        let output = crate::util::command("cdparanoia")
-            .args(["-d", device, "-w", "--", &index.to_string()])
-            .arg(&wav)
-            .output()
-            .map_err(|err| format!("Install cdparanoia to read an audio CD.\n\n{err}"))?;
-        if !output.status.success() || !wav.is_file() {
-            return Err(with_output(&format!("Could not read track {index}."), &output));
-        }
-        let flac = dir.join(format!("{index:02}.flac"));
-        let encoded = crate::util::command("ffmpeg")
-            .args(["-y", "-i"])
-            .arg(&wav)
-            .args(["-c:a", "flac"])
-            .arg(&flac)
-            .status()
-            .map(|status| status.success())
-            .unwrap_or(false);
-        if encoded && flac.is_file() {
-            let _ = std::fs::remove_file(&wav);
-            files.push(flac);
-        } else {
-            files.push(wav);
+    let unit = cdrom_unit(device)?;
+    let want: u32 = unit.parse().ok()?;
+    let letters = cdrom_letters();
+    for letter in &letters {
+        let path = format!(r"\\.\{letter}:");
+        if let Some(number) = device_number(&path) {
+            if number == want {
+                return Some(PathBuf::from(format!(r"{letter}:\")));
+            }
         }
     }
-    Ok(files)
+    (letters.len() == 1).then(|| PathBuf::from(format!(r"{}:\", letters[0])))
 }
 
-fn rip_cda_files(app: &AppHandle, root: &Path, count: usize, dir: &Path) -> Result<Vec<PathBuf>, String> {
-    let mut files = Vec::new();
-    for index in 1..=count {
-        let _ = app.emit("disc://progress", format!("Reading track {index} of {count}"));
-        let source = root.join(format!("Track{index:02}.cda"));
-        let flac = dir.join(format!("{index:02}.flac"));
-        let output = crate::util::command("ffmpeg")
-            .args(["-y", "-i"])
-            .arg(&source)
-            .args(["-c:a", "flac"])
-            .arg(&flac)
-            .output()
-            .map_err(|err| format!("Install ffmpeg to read an audio CD.\n\n{err}"))?;
-        if !output.status.success() || !flac.is_file() {
-            return Err(with_output(&format!("Could not read track {index}."), &output));
-        }
-        files.push(flac);
+fn rip_cdda(
+    app: &AppHandle,
+    device: &str,
+    count: usize,
+    dir: &Path,
+) -> Result<Vec<PathBuf>, String> {
+    #[cfg(windows)]
+    {
+        let _ = count;
+        return rip_cdda_windows(app, device, dir);
     }
-    Ok(files)
+    #[cfg(not(windows))]
+    {
+        release_drive(device);
+        let mut files = Vec::new();
+        for index in 1..=count {
+            let _ = app.emit(
+                "disc://progress",
+                format!("Reading track {index} of {count}"),
+            );
+            let wav = dir.join(format!("{index:02}.wav"));
+            let output = crate::util::command("cdparanoia")
+                .args(["-d", device, "-w", "--", &index.to_string()])
+                .arg(&wav)
+                .output()
+                .map_err(|err| format!("Install cdparanoia to read an audio CD.\n\n{err}"))?;
+            if !output.status.success() || !wav.is_file() {
+                return Err(with_output(
+                    &format!("Could not read track {index}."),
+                    &output,
+                ));
+            }
+            files.push(store_wav(wav));
+        }
+        Ok(files)
+    }
+}
+
+fn store_wav(wav: PathBuf) -> PathBuf {
+    let flac = wav.with_extension("flac");
+    let encoded = crate::util::command("ffmpeg")
+        .args(["-y", "-i"])
+        .arg(&wav)
+        .args(["-c:a", "flac"])
+        .arg(&flac)
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false);
+    if encoded && flac.is_file() {
+        let _ = std::fs::remove_file(&wav);
+        flac
+    } else {
+        wav
+    }
 }
 
 fn copy_data_audio(app: &AppHandle, device: &str, dir: &Path) -> Result<Vec<PathBuf>, String> {
     let mount = mount_disc(device)?;
     let _ = app.emit("disc://progress", "Copying music from the disc");
     let mut found = Vec::new();
-    for entry in walkdir::WalkDir::new(&mount).into_iter().filter_map(Result::ok) {
+    for entry in walkdir::WalkDir::new(&mount)
+        .into_iter()
+        .filter_map(Result::ok)
+    {
         if entry.file_type().is_file() && crate::util::is_audio_path(entry.path()) {
             found.push(entry.into_path());
         }
@@ -789,8 +905,511 @@ fn disc_label(device: &str) -> Option<String> {
     (!label.is_empty()).then_some(label)
 }
 
+#[cfg(any(windows, test))]
+struct TocTrack {
+    number: u8,
+    control: u8,
+    minute: u8,
+    second: u8,
+    frame: u8,
+}
+
+#[cfg(any(windows, test))]
+struct AudioSpan {
+    number: usize,
+    start_lba: i32,
+    end_lba: i32,
+}
+
+#[cfg(any(windows, test))]
+fn msf_to_lba(minute: u8, second: u8, frame: u8) -> i32 {
+    (minute as i32 * 60 + second as i32) * 75 + frame as i32 - 150
+}
+
+#[cfg(any(windows, test))]
+fn audio_spans(entries: &[TocTrack]) -> Vec<AudioSpan> {
+    let mut spans = Vec::new();
+    for index in 0..entries.len().saturating_sub(1) {
+        let track = &entries[index];
+        if track.number == 0 || track.number == 0xAA || track.control & 0x04 != 0 {
+            continue;
+        }
+        let start = msf_to_lba(track.minute, track.second, track.frame);
+        let next = &entries[index + 1];
+        let end = msf_to_lba(next.minute, next.second, next.frame);
+        if end <= start {
+            continue;
+        }
+        spans.push(AudioSpan {
+            number: track.number as usize,
+            start_lba: start,
+            end_lba: end,
+        });
+    }
+    spans
+}
+
+#[cfg(any(windows, test))]
+fn wav_header(data_len: u32) -> [u8; 44] {
+    let mut header = [0u8; 44];
+    header[0..4].copy_from_slice(b"RIFF");
+    header[4..8].copy_from_slice(&(36 + data_len).to_le_bytes());
+    header[8..12].copy_from_slice(b"WAVE");
+    header[12..16].copy_from_slice(b"fmt ");
+    header[16..20].copy_from_slice(&16u32.to_le_bytes());
+    header[20..22].copy_from_slice(&1u16.to_le_bytes());
+    header[22..24].copy_from_slice(&2u16.to_le_bytes());
+    header[24..28].copy_from_slice(&44100u32.to_le_bytes());
+    header[28..32].copy_from_slice(&176400u32.to_le_bytes());
+    header[32..34].copy_from_slice(&4u16.to_le_bytes());
+    header[34..36].copy_from_slice(&16u16.to_le_bytes());
+    header[36..40].copy_from_slice(b"data");
+    header[40..44].copy_from_slice(&data_len.to_le_bytes());
+    header
+}
+
+#[cfg(windows)]
+fn burn_audio_windows(device: &str, medium: Medium, wavs: &[PathBuf]) -> Result<(), String> {
+    let mut raws = Vec::new();
+    for wav in wavs {
+        let pcm = wav.with_extension("pcm");
+        wav_to_padded_pcm(wav, &pcm)?;
+        raws.push(pcm);
+    }
+    let dir = wavs
+        .first()
+        .and_then(|path| path.parent())
+        .ok_or_else(|| "Could not prepare the audio CD.".to_string())?;
+    let manifest = dir.join("tracks.txt");
+    let script = dir.join("burn.ps1");
+    let source = dir.join("imapi_audio.cs");
+    let mut lines = String::new();
+    for raw in &raws {
+        lines.push_str(&raw.to_string_lossy());
+        lines.push('\n');
+    }
+    std::fs::write(&manifest, lines).map_err(|err| err.to_string())?;
+    std::fs::write(&source, include_str!("imapi_audio.cs")).map_err(|err| err.to_string())?;
+    std::fs::write(
+        &script,
+        "$ErrorActionPreference = 'Stop'\n$source = Get-Content -LiteralPath $env:ORFEUS_BURN_CS -Raw\nAdd-Type -TypeDefinition $source -Language CSharp\n[OrfeusAudio]::Burn($env:ORFEUS_DEVICE, $env:ORFEUS_ERASE, $env:ORFEUS_MANIFEST)\n",
+    )
+    .map_err(|err| err.to_string())?;
+    let erase = if medium == Medium::Written { "1" } else { "0" };
+    let output = crate::util::command("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ])
+        .arg(&script)
+        .env("ORFEUS_DEVICE", device)
+        .env("ORFEUS_ERASE", erase)
+        .env("ORFEUS_BURN_CS", &source)
+        .env("ORFEUS_MANIFEST", &manifest)
+        .output()
+        .map_err(|err| format!("Could not start the Windows disc writer.\n\n{err}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let message = full_failure(&command_text(&output));
+    if medium == Medium::Written && blank_failure(&message) {
+        Err(not_erasable("CD"))
+    } else {
+        Err(message)
+    }
+}
+
+#[cfg(windows)]
+fn windows_audio_track_count(device: &str) -> Result<Option<usize>, String> {
+    let found = read_disc_audio(device);
+    match found {
+        TocRead::Audio(spans) if !spans.is_empty() => Ok(Some(spans.len())),
+        TocRead::NoDisc => Err("Put a disc in the drive and close the tray.".into()),
+        TocRead::Busy => Err(
+            "Windows blocked access to the drive. Close other programs using it and try again."
+                .into(),
+        ),
+        _ => Ok(None),
+    }
+}
+
+#[cfg(windows)]
+enum TocRead {
+    Audio(Vec<AudioSpan>),
+    TryData,
+    NoDisc,
+    Busy,
+}
+
+#[cfg(windows)]
+fn read_disc_audio(device: &str) -> TocRead {
+    let handle = match open_drive(&burn_target(device)) {
+        Ok(handle) => handle,
+        Err(code) if no_medium(code) => return TocRead::NoDisc,
+        Err(code) if drive_busy(code) => return TocRead::Busy,
+        Err(_) => return TocRead::TryData,
+    };
+    match read_toc(&handle) {
+        Ok(spans) if spans.is_empty() => TocRead::TryData,
+        Ok(spans) => TocRead::Audio(spans),
+        Err(code) if no_medium(code) => TocRead::NoDisc,
+        Err(_) => TocRead::TryData,
+    }
+}
+
+#[cfg(windows)]
+fn no_medium(code: u32) -> bool {
+    matches!(code, 21 | 1110 | 1112)
+}
+
+#[cfg(windows)]
+fn drive_busy(code: u32) -> bool {
+    matches!(code, 5 | 32)
+}
+
+#[cfg(windows)]
+fn rip_cdda_windows(app: &AppHandle, device: &str, dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let spans =
+        match read_disc_audio(device) {
+            TocRead::Audio(spans) if !spans.is_empty() => spans,
+            TocRead::NoDisc => return Err("Put a disc in the drive and close the tray.".into()),
+            TocRead::Busy => return Err(
+                "Windows blocked access to the drive. Close other programs using it and try again."
+                    .into(),
+            ),
+            _ => return Err("Could not read this audio CD.".into()),
+        };
+    let handle = open_drive(&burn_target(device)).map_err(|code| {
+        if no_medium(code) {
+            "Put a disc in the drive and close the tray.".into()
+        } else if drive_busy(code) {
+            "Windows blocked access to the drive. Close other programs using it and try again."
+                .into()
+        } else {
+            format!("Could not open the drive (Windows error {code}).")
+        }
+    })?;
+    let total = spans.len();
+    let mut files = Vec::new();
+    for (index, span) in spans.iter().enumerate() {
+        let _ = app.emit(
+            "disc://progress",
+            format!("Reading track {} of {total}", index + 1),
+        );
+        let wav = dir.join(format!("{:02}.wav", index + 1));
+        write_span(handle.0, span, &wav)?;
+        if !wav.is_file() {
+            return Err(format!("Could not read track {}.", index + 1));
+        }
+        files.push(store_wav(wav));
+    }
+    Ok(files)
+}
+
+#[cfg(windows)]
+const GENERIC_READ: u32 = 0x8000_0000;
+#[cfg(windows)]
+const GENERIC_WRITE: u32 = 0x4000_0000;
+#[cfg(windows)]
+const FILE_SHARE_READ: u32 = 1;
+#[cfg(windows)]
+const FILE_SHARE_WRITE: u32 = 2;
+#[cfg(windows)]
+const OPEN_EXISTING: u32 = 3;
+#[cfg(windows)]
+const INVALID_HANDLE: isize = -1;
+#[cfg(windows)]
+const IOCTL_CDROM_READ_TOC: u32 = 0x24000;
+#[cfg(windows)]
+const IOCTL_CDROM_RAW_READ: u32 = 0x2403E;
+#[cfg(windows)]
+const IOCTL_STORAGE_GET_DEVICE_NUMBER: u32 = 0x002D_1080;
+#[cfg(windows)]
+const DRIVE_CDROM: u32 = 5;
+#[cfg(windows)]
+const CDDA_MODE: u32 = 2;
+
+#[cfg(windows)]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct TrackData {
+    reserved: u8,
+    control_adr: u8,
+    track_number: u8,
+    reserved1: u8,
+    address: [u8; 4],
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct CdromToc {
+    length: [u8; 2],
+    first_track: u8,
+    last_track: u8,
+    tracks: [TrackData; 100],
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct RawReadInfo {
+    disk_offset: i64,
+    sector_count: u32,
+    track_mode: u32,
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct StorageDeviceNumber {
+    device_type: u32,
+    device_number: u32,
+    partition_number: u32,
+}
+
+#[cfg(windows)]
+struct DriveHandle(isize);
+
+#[cfg(windows)]
+impl Drop for DriveHandle {
+    fn drop(&mut self) {
+        if self.0 != INVALID_HANDLE {
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+}
+
+#[cfg(windows)]
+extern "system" {
+    fn CreateFileW(
+        name: *const u16,
+        access: u32,
+        share: u32,
+        security: *const u8,
+        disposition: u32,
+        flags: u32,
+        template: *mut u8,
+    ) -> isize;
+    fn DeviceIoControl(
+        handle: isize,
+        code: u32,
+        input: *const u8,
+        input_len: u32,
+        output: *mut u8,
+        output_len: u32,
+        returned: *mut u32,
+        overlapped: *mut u8,
+    ) -> i32;
+    fn CloseHandle(handle: isize) -> i32;
+    fn GetLastError() -> u32;
+    fn GetDriveTypeW(root: *const u16) -> u32;
+}
+
+#[cfg(windows)]
+fn open_drive(path: &str) -> Result<DriveHandle, u32> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = std::ffi::OsStr::new(path)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let mut handle = CreateFileW(
+            wide.as_ptr(),
+            GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            0,
+            std::ptr::null_mut(),
+        );
+        if handle == INVALID_HANDLE {
+            handle = CreateFileW(
+                wide.as_ptr(),
+                GENERIC_READ,
+                FILE_SHARE_READ,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                0,
+                std::ptr::null_mut(),
+            );
+        }
+        if handle == INVALID_HANDLE {
+            Err(GetLastError())
+        } else {
+            Ok(DriveHandle(handle))
+        }
+    }
+}
+
+#[cfg(windows)]
+fn read_toc(handle: &DriveHandle) -> Result<Vec<AudioSpan>, u32> {
+    let mut toc = CdromToc {
+        length: [0, 0],
+        first_track: 0,
+        last_track: 0,
+        tracks: [TrackData {
+            reserved: 0,
+            control_adr: 0,
+            track_number: 0,
+            reserved1: 0,
+            address: [0, 0, 0, 0],
+        }; 100],
+    };
+    let mut returned = 0u32;
+    let ok = unsafe {
+        DeviceIoControl(
+            handle.0,
+            IOCTL_CDROM_READ_TOC,
+            std::ptr::null(),
+            0,
+            &mut toc as *mut CdromToc as *mut u8,
+            std::mem::size_of::<CdromToc>() as u32,
+            &mut returned,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(unsafe { GetLastError() });
+    }
+    if toc.last_track < toc.first_track {
+        return Ok(Vec::new());
+    }
+    let count = (toc.last_track - toc.first_track) as usize + 1;
+    let mut entries = Vec::new();
+    for index in 0..=count {
+        let Some(track) = toc.tracks.get(index) else {
+            break;
+        };
+        entries.push(TocTrack {
+            number: track.track_number,
+            control: track.control_adr & 0x0F,
+            minute: track.address[1],
+            second: track.address[2],
+            frame: track.address[3],
+        });
+    }
+    Ok(audio_spans(&entries))
+}
+
+#[cfg(windows)]
+fn read_sectors(handle: isize, lba: i32, count: u32) -> Result<Vec<u8>, u32> {
+    let info = RawReadInfo {
+        disk_offset: i64::from(lba) * PCM_SECTOR as i64,
+        sector_count: count,
+        track_mode: CDDA_MODE,
+    };
+    let mut buffer = vec![0u8; count as usize * PCM_SECTOR as usize];
+    let mut returned = 0u32;
+    let ok = unsafe {
+        DeviceIoControl(
+            handle,
+            IOCTL_CDROM_RAW_READ,
+            &info as *const RawReadInfo as *const u8,
+            std::mem::size_of::<RawReadInfo>() as u32,
+            buffer.as_mut_ptr(),
+            buffer.len() as u32,
+            &mut returned,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(unsafe { GetLastError() });
+    }
+    let whole = count as usize * PCM_SECTOR as usize;
+    if returned as usize != whole {
+        return Err(0);
+    }
+    Ok(buffer)
+}
+
+#[cfg(windows)]
+fn read_chunk(handle: isize, lba: i32, count: u32) -> Result<Vec<u8>, u32> {
+    if count > 1 {
+        if let Ok(data) = read_sectors(handle, lba, count) {
+            return Ok(data);
+        }
+    }
+    let mut all = Vec::new();
+    for offset in 0..count {
+        all.extend(read_sectors(handle, lba + offset as i32, 1)?);
+    }
+    Ok(all)
+}
+
+#[cfg(windows)]
+fn write_span(handle: isize, span: &AudioSpan, path: &Path) -> Result<(), String> {
+    use std::io::{Seek, SeekFrom, Write};
+    let mut file = std::fs::File::create(path).map_err(|err| err.to_string())?;
+    file.write_all(&wav_header(0))
+        .map_err(|err| err.to_string())?;
+    let mut written: u32 = 0;
+    let mut lba = span.start_lba;
+    while lba < span.end_lba {
+        let count = ((span.end_lba - lba) as u32).min(20).max(1);
+        let data = read_chunk(handle, lba, count).map_err(|code| {
+            format!(
+                "Could not read track {} (Windows error {code}).",
+                span.number
+            )
+        })?;
+        let sectors = (data.len() / PCM_SECTOR as usize) as i32;
+        if sectors <= 0 {
+            return Err(format!("Could not read track {}.", span.number));
+        }
+        file.write_all(&data).map_err(|err| err.to_string())?;
+        written += data.len() as u32;
+        lba += sectors;
+    }
+    file.seek(SeekFrom::Start(0))
+        .map_err(|err| err.to_string())?;
+    file.write_all(&wav_header(written))
+        .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn cdrom_letters() -> Vec<char> {
+    let mut letters = Vec::new();
+    for letter in 'A'..='Z' {
+        let mut root: Vec<u16> = format!(r"{letter}:\").encode_utf16().collect();
+        root.push(0);
+        if unsafe { GetDriveTypeW(root.as_ptr()) } == DRIVE_CDROM {
+            letters.push(letter);
+        }
+    }
+    letters
+}
+
+#[cfg(windows)]
+fn device_number(path: &str) -> Option<u32> {
+    let handle = open_drive(path).ok()?;
+    let mut info = StorageDeviceNumber {
+        device_type: 0,
+        device_number: 0,
+        partition_number: 0,
+    };
+    let mut returned = 0u32;
+    let ok = unsafe {
+        DeviceIoControl(
+            handle.0,
+            IOCTL_STORAGE_GET_DEVICE_NUMBER,
+            std::ptr::null(),
+            0,
+            &mut info as *mut StorageDeviceNumber as *mut u8,
+            std::mem::size_of::<StorageDeviceNumber>() as u32,
+            &mut returned,
+            std::ptr::null_mut(),
+        )
+    };
+    (ok != 0).then_some(info.device_number)
+}
+
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+    use std::process::Command;
+
     use super::*;
 
     fn job(minutes: i64, size: u64) -> Job {
@@ -816,11 +1435,16 @@ mod tests {
             ["D:", "F:"]
         );
         assert!(drives_from_windows_json("null").unwrap().is_empty());
-        assert!(drives_from_windows_json(r#"{"DeviceID":"\\\\.\\CDROM0","Name":"HL-DT-ST"}"#)
-            .unwrap()
-            .iter()
-            .any(|drive| drive.device == "CDROM0"));
-        assert_eq!(windows_burn_target("CDROM0").as_deref(), Some(r"\\.\CDROM0"));
+        assert!(
+            drives_from_windows_json(r#"{"DeviceID":"\\\\.\\CDROM0","Name":"HL-DT-ST"}"#)
+                .unwrap()
+                .iter()
+                .any(|drive| drive.device == "CDROM0")
+        );
+        assert_eq!(
+            windows_burn_target("CDROM0").as_deref(),
+            Some(r"\\.\CDROM0")
+        );
     }
 
     #[test]
@@ -884,7 +1508,8 @@ mod tests {
 
     #[test]
     fn cdda_table_counts_only_track_rows() {
-        let text = "track length\n  1.    100 [00:01.00]  0\n  2.    100 [00:01.00]  100\nTOTAL  200\n";
+        let text =
+            "track length\n  1.    100 [00:01.00]  0\n  2.    100 [00:01.00]  100\nTOTAL  200\n";
         assert_eq!(cdda_tracks(text), 2);
     }
 
@@ -902,6 +1527,121 @@ mod tests {
         assert!(capacity_error("dvd", &[job(1, 5_000_000_000)])
             .unwrap()
             .contains("data DVD"));
+    }
+
+    fn track(number: u8, control: u8, minute: u8, second: u8, frame: u8) -> TocTrack {
+        TocTrack {
+            number,
+            control,
+            minute,
+            second,
+            frame,
+        }
+    }
+
+    #[test]
+    fn audio_cd_burn_uses_cdrskin_not_xorriso_audio() {
+        let wav = PathBuf::from("/tmp/orfeus-burn/00.wav");
+        let blank = cdrskin_args("/dev/sr0", Medium::Blank, &[wav.clone()]);
+        assert_eq!(
+            blank,
+            [
+                "gracetime=0",
+                "dev=/dev/sr0",
+                "-v",
+                "-tao",
+                "-audio",
+                "-pad",
+                "/tmp/orfeus-burn/00.wav",
+            ]
+        );
+        assert!(!blank.iter().any(|arg| arg == "-outdev" || arg == "-commit"));
+        let written = cdrskin_args("/dev/sr0", Medium::Written, &[wav]);
+        assert!(written.iter().any(|arg| arg == "blank=as_needed"));
+        assert!(blank_failure("Blanking failed. Media is not erasable"));
+    }
+
+    #[test]
+    fn pcm_padding_meets_a_four_second_sector_boundary() {
+        assert_eq!(padded_pcm_len(0), 300 * 2352);
+        assert_eq!(padded_pcm_len(2352), 300 * 2352);
+        assert_eq!(padded_pcm_len(300 * 2352), 300 * 2352);
+        assert_eq!(padded_pcm_len(300 * 2352 + 1), 301 * 2352);
+        let dir = std::env::temp_dir().join(format!("orfeus-pad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pcm = dir.join("short.pcm");
+        std::fs::write(&pcm, [1u8, 2, 3, 4]).unwrap();
+        pad_pcm_file(&pcm).unwrap();
+        assert_eq!(std::fs::metadata(&pcm).unwrap().len(), 300 * 2352);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn toc_keeps_audio_tracks_and_skips_data_tracks() {
+        let spans = audio_spans(&[
+            track(1, 0, 0, 2, 0),
+            track(2, 0x04, 3, 0, 0),
+            track(3, 0, 4, 0, 0),
+            track(0xAA, 0, 5, 0, 0),
+        ]);
+        assert_eq!(spans.len(), 2);
+        assert_eq!(spans[0].number, 1);
+        assert_eq!(spans[0].start_lba, 0);
+        assert_eq!(spans[0].end_lba, msf_to_lba(3, 0, 0));
+        assert_eq!(spans[1].number, 3);
+        assert_eq!(spans[1].start_lba, msf_to_lba(4, 0, 0));
+        assert_eq!(spans[1].end_lba, msf_to_lba(5, 0, 0));
+        let header = wav_header(2352);
+        assert_eq!(&header[0..4], b"RIFF");
+        assert_eq!(&header[8..12], b"WAVE");
+        assert_eq!(u32::from_le_bytes(header[40..44].try_into().unwrap()), 2352);
+    }
+
+    #[test]
+    fn xorriso_rejects_audio_and_cdrskin_accepts_the_wav() {
+        let dir = std::env::temp_dir().join(format!("orfeus-audio-probe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let wav = dir.join("00.wav");
+        let mut bytes = wav_header(2352).to_vec();
+        bytes.extend(std::iter::repeat(0u8).take(2352));
+        std::fs::write(&wav, bytes).unwrap();
+        let target = format!("stdio:{}", dir.join("out.iso").display());
+        let xorriso = Command::new("xorriso")
+            .args(["-outdev", &target, "-padding", "0", "-audio"])
+            .arg(&wav)
+            .arg("-commit")
+            .output();
+        if let Ok(output) = xorriso {
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(!output.status.success());
+            assert!(text.contains("Not a known command"));
+            assert!(text.contains("-audio"));
+        }
+        let image = dir.join("audio.cd");
+        let cdrskin = Command::new("cdrskin")
+            .arg("--allow_emulated_drives")
+            .args(cdrskin_args(
+                &format!("stdio:{}", image.display()),
+                Medium::Blank,
+                &[wav],
+            ))
+            .output();
+        if let Ok(output) = cdrskin {
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(text.contains("audio bytes"), "{text}");
+            assert!(!text.to_lowercase().contains("not a known command"));
+            assert!(!text.contains("Option -audio not supported"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

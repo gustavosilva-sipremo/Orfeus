@@ -32,6 +32,7 @@ export type Playlist = {
   id: string
   name: string
   coverPath: string | null
+  backgroundPath: string | null
   loopMode: LoopMode
   createdAt: number
   favorite: boolean

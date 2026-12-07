@@ -82,7 +82,7 @@ export function PlayerBar() {
             </Button>
           </Hint>
           <Hint label={crossfade < 1 ? "Crossfade off" : `Crossfade ${crossfadeLabel(crossfade)}`} detail="The end of a track blends into the next. Click for off, 1.5s, 3s, or 5s.">
-            <Button variant="outline" size={crossfade < 1 ? "icon" : "sm"} className={crossfade < 1 ? undefined : "px-2 tabular-nums"} onClick={() => void cycleCrossfade()} aria-label={crossfade < 1 ? "Crossfade off" : `Crossfade ${crossfadeLabel(crossfade)}`}>
+            <Button variant="outline" size="icon" className="shrink-0 overflow-hidden px-0 tabular-nums text-xs" onClick={() => void cycleCrossfade()} aria-label={crossfade < 1 ? "Crossfade off" : `Crossfade ${crossfadeLabel(crossfade)}`}>
               {crossfade < 1 ? <Blend className="size-4" /> : crossfadeLabel(crossfade)}
             </Button>
           </Hint>

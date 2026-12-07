@@ -8,7 +8,9 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { LibraryView } from "@/features/LibraryView"
 import { PlaylistView } from "@/features/PlaylistView"
 import { TrashView } from "@/features/TrashView"
-import { isImagePath, offerCoverDrop } from "@/lib/covers"
+import { builtinBackgroundId, imageSource, isBuiltinBackground, useAppearance, writeBackground } from "@/lib/appearance"
+import { Backdrop } from "@/components/Backdrop"
+import { imageFromClipboard, isImagePath, keepBackground, keepBackgroundFile, offerCoverDrop } from "@/lib/covers"
 import { Sidebar } from "@/features/Sidebar"
 import * as api from "@/lib/api"
 import { message as errorText } from "@/lib/utils"
@@ -35,7 +37,14 @@ export function App() {
   const sectionHold = useLibrary((state) => state.sectionHold)
   const playerReady = usePlayer((state) => state.ready)
   const [dropping, setDropping] = useState(false)
+  const [dropLabel, setDropLabel] = useState("Drop to add")
   const [nav, setNav] = useState(false)
+  const playlists = useLibrary((state) => state.playlists)
+  const arrival = useLibrary((state) => state.arrival)
+  const { background } = useAppearance()
+  const place = arrival ?? view
+  const playlistBackground = place.kind === "playlist" ? playlists.find((item) => item.id === place.id)?.backgroundPath : null
+  const backgroundSrc = imageSource(playlistBackground || background)
 
   useEffect(() => {
     void initLibrary()
@@ -92,14 +101,20 @@ export function App() {
     let disposed = false
     void getCurrentWindow()
       .onDragDropEvent((event) => {
-        if (event.payload.type === "enter" || event.payload.type === "over") setDropping(true)
+        if (event.payload.type === "enter" || event.payload.type === "over") {
+          const paths = "paths" in event.payload ? event.payload.paths : []
+          setDropLabel(paths.length > 0 && paths.every((path) => isImagePath(path)) ? "Drop the picture" : "Drop the music")
+          setDropping(true)
+        }
         if (event.payload.type === "leave") setDropping(false)
         if (event.payload.type === "drop") {
           setDropping(false)
           const images = event.payload.paths.filter((path) => isImagePath(path))
           const audio = event.payload.paths.filter((path) => !isImagePath(path))
           if (images[0] && !offerCoverDrop(images[0]) && audio.length === 0) {
-            useLibrary.setState({ notice: "Open a track or a playlist to use that image as a cover." })
+            void keepBackground(images[0])
+              .then(() => useLibrary.setState({ notice: "That picture is the background. A copy is saved with the covers." }))
+              .catch((reason: unknown) => useLibrary.setState({ error: errorText(reason) }))
           }
           if (audio.length) void useLibrary.getState().importPaths(audio)
         }
@@ -166,6 +181,23 @@ export function App() {
     }
   }, [])
 
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return
+      if (useLibrary.getState().editingId) return
+      if (useLibrary.getState().view.kind === "playlist") return
+      const file = imageFromClipboard(event.clipboardData)
+      if (!file) return
+      event.preventDefault()
+      void keepBackgroundFile(file)
+        .then(() => useLibrary.setState({ notice: "That picture is the background. A copy is saved with the covers." }))
+        .catch((reason: unknown) => useLibrary.setState({ error: errorText(reason) }))
+    }
+    window.addEventListener("paste", onPaste)
+    return () => window.removeEventListener("paste", onPaste)
+  }, [])
+
   const message = error || playerError || notice
   const fraction = exportProgress && exportProgress.total > 0 ? Math.min(100, (exportProgress.done / exportProgress.total) * 100) : 0
 
@@ -181,10 +213,12 @@ export function App() {
   return (
     <TooltipProvider delayDuration={300}>
       <div className="relative z-0 flex h-full flex-col overflow-hidden text-foreground">
-        <div className="pointer-events-none fixed inset-0 -z-10">
-          <img src="/images/Orpheus_and_Eurydice_by_Peter_Paul_Rubens.jpg" alt="" className="h-full w-full object-cover" />
-          <div className="absolute inset-0 bg-linear-to-b from-black/30 via-black/45 to-black/75" />
-        </div>
+        <Backdrop
+          src={backgroundSrc}
+          onError={() => {
+            if (!playlistBackground && !isBuiltinBackground(background)) writeBackground(builtinBackgroundId)
+          }}
+        />
         <div className="flex min-h-0 flex-1">
           {nav ? <button type="button" className="fixed inset-0 z-20 bg-black/55 md:hidden" aria-label="Close menu" onClick={() => setNav(false)} /> : null}
           <div className={nav ? "fixed inset-y-0 left-0 z-30 flex md:static" : "hidden md:flex"}>
@@ -247,7 +281,7 @@ export function App() {
         </Suspense>
         {dropping ? (
           <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-black/55">
-            <p className="serif text-3xl">Drop the music</p>
+            <p className="serif text-3xl">{dropLabel}</p>
           </div>
         ) : null}
       </div>

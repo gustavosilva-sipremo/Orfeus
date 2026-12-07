@@ -99,18 +99,11 @@ export function TrackBrowse({
   const safePage = Math.min(page, pages - 1)
   const pageStart = safePage * pageSize
   const pageTracks = visible.slice(pageStart, pageStart + pageSize)
-  const visibleRef = useRef(visible)
-  visibleRef.current = visible
   const rootRef = useRef<HTMLDivElement>(null)
   const [scroller, setScroller] = useState<HTMLElement | null>(null)
   useEffect(() => {
     setPage(0)
   }, [filter, listingKey, mode, query, sort])
-  useEffect(() => {
-    if (!currentId) return
-    const index = visibleRef.current.findIndex((track) => track.id === currentId)
-    if (index >= 0) setPage(Math.floor(index / pageSize))
-  }, [currentId, pageSize])
 
   useEffect(() => {
     if (!menu) return
@@ -203,7 +196,7 @@ export function TrackBrowse({
             return (
             <li key={track.id}>
               <div
-                className={`relative grid cursor-pointer gap-x-3 gap-y-1 overflow-hidden rounded-2xl px-3 py-2 text-left hover:bg-white/10 ${currentId === track.id ? "glass ring-1 ring-white/50" : ""} ${isRecent(track.addedAt) && currentId !== track.id ? "ring-1 ring-gold/35" : ""}`}
+                className={`track-row relative grid cursor-pointer gap-x-3 gap-y-1 overflow-hidden rounded-2xl px-3 py-2 text-left ${currentId === track.id ? "is-current" : ""} ${isRecent(track.addedAt) && currentId !== track.id ? "ring-1 ring-gold/35" : ""}`}
                 style={{ gridTemplateColumns: columns }}
                 onClick={() => onOpen(visible, index)}
                 onContextMenu={(event) => openMenu(track, event)}
@@ -249,7 +242,7 @@ export function TrackBrowse({
             return (
             <li key={track.id}>
               <div
-                className={`relative cursor-pointer rounded-2xl p-2 hover:bg-white/10 ${currentId === track.id ? "glass ring-1 ring-white/50" : ""} ${isRecent(track.addedAt) && currentId !== track.id ? "ring-1 ring-gold/35" : ""}`}
+                className={`track-row relative cursor-pointer rounded-2xl p-2 ${currentId === track.id ? "is-current" : ""} ${isRecent(track.addedAt) && currentId !== track.id ? "ring-1 ring-gold/35" : ""}`}
                 onClick={() => onOpen(visible, index)}
                 onContextMenu={(event) => openMenu(track, event)}
                 onKeyDown={(event) => {

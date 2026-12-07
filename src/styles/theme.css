@@ -79,7 +79,7 @@
   }
   body {
     @apply bg-background text-foreground font-sans antialiased;
-    background-color: #000000;
+    background-color: var(--background);
   }
   .eq-bars {
     display: inline-flex;
@@ -241,4 +241,35 @@
 
 .cover-drift {
   animation: cover-drift 14s ease-in-out alternate infinite;
+}
+
+.backdrop-wash {
+  background: linear-gradient(to bottom, rgb(0 0 0 / 0.3), rgb(0 0 0 / 0.45), rgb(0 0 0 / 0.75));
+}
+
+.backdrop-stage {
+  background: #000 url("/images/Orpheus_and_Eurydice_by_Peter_Paul_Rubens.jpg") center / cover no-repeat;
+}
+
+.track-row {
+  background-color: transparent;
+}
+
+.track-row:hover,
+.track-row.is-current {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.track-row.is-current {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.5);
+}
+
+.backdrop-fade {
+  transition: opacity 0.5s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .backdrop-fade {
+    transition: none;
+  }
 }

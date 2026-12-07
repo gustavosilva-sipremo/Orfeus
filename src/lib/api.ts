@@ -167,6 +167,10 @@ export function stageCover(bytes: Uint8Array) {
   return call<string>("stage_cover", { bytes: Array.from(bytes) })
 }
 
+export function keepImage(source: string) {
+  return call<string>("keep_image", { source })
+}
+
 export function createPlaylist(name: string) {
   return call<Playlist>("create_playlist", { name })
 }
@@ -177,6 +181,8 @@ export function savePlaylist(input: {
   loopMode?: LoopMode
   coverSource?: string | null
   clearCover?: boolean
+  backgroundSource?: string | null
+  clearBackground?: boolean
   trackIds?: string[]
   favorite?: boolean
 }) {

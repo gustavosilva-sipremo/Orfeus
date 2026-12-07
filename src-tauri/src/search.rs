@@ -103,7 +103,10 @@ async fn search_sources(
     let lyric_options = lyrics
         .iter()
         .filter_map(|lyric| {
-            let synced = lyric.synced_lyrics.clone().filter(|value| value.contains('['));
+            let synced = lyric
+                .synced_lyrics
+                .clone()
+                .filter(|value| value.contains('['));
             let text = synced
                 .as_deref()
                 .map(strip_lrc)

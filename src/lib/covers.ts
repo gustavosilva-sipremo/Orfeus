@@ -1,3 +1,4 @@
+import { writeBackground } from "@/lib/appearance"
 import * as api from "@/lib/api"
 
 const imageExt = /\.(png|jpe?g|webp|gif|avif)$/i
@@ -21,6 +22,17 @@ export function offerCoverDrop(path: string) {
   if (!handler) return false
   handler(path)
   return true
+}
+
+export async function keepBackground(source: string) {
+  const stored = await api.keepImage(source)
+  writeBackground(stored)
+  return stored
+}
+
+export async function keepBackgroundFile(file: File) {
+  const staged = await stageImageFile(file)
+  return keepBackground(staged)
 }
 
 export async function stageImageFile(file: File) {

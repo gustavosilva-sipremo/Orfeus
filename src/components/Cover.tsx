@@ -1,9 +1,7 @@
 import { Disc3 } from "lucide-react"
-import { useEffect, useState, type CSSProperties, type SyntheticEvent } from "react"
+import { useEffect, useState, type CSSProperties } from "react"
 import { loadCover, mediaUrl } from "@/lib/media"
 import { cn } from "@/lib/utils"
-
-const fitted = new Map<string, string>()
 
 export function Cover({ path, className, style }: { path: string | null; className?: string; style?: CSSProperties }) {
   const direct = mediaUrl(path)
@@ -38,46 +36,24 @@ export function FittedImage({
   className,
   style,
   onError,
+  eager,
 }: {
   src: string
   className?: string
   style?: CSSProperties
   onError?: () => void
+  eager?: boolean
 }) {
-  const [shown, setShown] = useState(src)
-
-  useEffect(() => {
-    setShown(src)
-  }, [src])
-
-  function onLoad(event: SyntheticEvent<HTMLImageElement>) {
-    const image = event.currentTarget
-    if (shown !== src) return
-    const edge = deviceEdge(image)
-    if (!edge) return
-    const key = `${edge}:${src}`
-    const cached = fitted.get(key)
-    if (cached) {
-      setShown(cached)
-      return
-    }
-    const next = drawFit(image, edge)
-    if (!next) return
-    fitted.set(key, next)
-    setShown(next)
-  }
-
   return (
     <img
-      src={shown}
+      src={src}
       alt=""
       decoding="async"
+      loading={eager ? "eager" : "lazy"}
+      fetchPriority={eager ? "high" : "low"}
       className={cn("object-cover", className)}
       style={style}
-      onLoad={onLoad}
-      onError={() => {
-        if (shown === src) onError?.()
-      }}
+      onError={onError}
     />
   )
 }
@@ -90,36 +66,3 @@ function EmptyCover({ className, style }: { className?: string; style?: CSSPrope
   )
 }
 
-function deviceEdge(image: HTMLImageElement) {
-  const css = Math.max(image.clientWidth, image.clientHeight)
-  if (css < 8) return 0
-  const pixels = Math.round(css * Math.min(window.devicePixelRatio || 1, 3))
-  return Math.min(1600, Math.max(512, Math.ceil(pixels / 16) * 16))
-}
-
-function drawFit(image: HTMLImageElement, maxEdge: number) {
-  const width = image.naturalWidth
-  const height = image.naturalHeight
-  const longest = Math.max(width, height)
-  if (!width || !height || longest <= maxEdge) return null
-  const scale = maxEdge / longest
-  const canvas = document.createElement("canvas")
-  const ctx = paint(canvas, image, Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)))
-  if (!ctx) return null
-  try {
-    return canvas.toDataURL("image/jpeg", 0.92)
-  } catch {
-    return null
-  }
-}
-
-function paint(canvas: HTMLCanvasElement, source: CanvasImageSource, width: number, height: number) {
-  canvas.width = width
-  canvas.height = height
-  const ctx = canvas.getContext("2d")
-  if (!ctx) return null
-  ctx.imageSmoothingEnabled = true
-  ctx.imageSmoothingQuality = "high"
-  ctx.drawImage(source, 0, 0, width, height)
-  return ctx
-}

@@ -2,7 +2,7 @@
 
 Orfeus is a desktop music player for the files you already have. It stays on your computer: the library, covers, lyrics, and listening history live in a local database, and playback goes through the system audio device.
 
-Version 1.7.2. The interface is in English.
+Version 1.7.3. The interface is in English.
 
 ## What it does
 
@@ -16,8 +16,8 @@ Version 1.7.2. The interface is in English.
 - Save a YouTube link as a 320 kbps MP3. You choose whether to keep the video, which resolution to keep, and where the files go.
 - Open a stage with the cover, a spectrum, and timed lyrics by clicking the cover in the playback bar. The corner shows the playlist or the library the song came from.
 - Keep listening history by day, month, and year, with the time written on each bar.
-- Burn an audio CD for a CD player, a data CD, or a data DVD. An audio CD needs `ffmpeg`. Every disc needs `xorriso`. A blank disc is written as it is. A disc that already has data is erased only when the drive can do that, and the message names the real `xorriso` failure.
-- Read an audio CD or the music files on a data CD or DVD into the library and open a playlist for that disc. An audio CD needs `cdparanoia`. A data disc is opened with `udisksctl` when it is not already mounted. `ffmpeg` stores the ripped tracks as FLAC when it is available.
+- Burn an audio CD for a CD player, a data CD, or a data DVD. An audio CD needs `ffmpeg`. On Linux it also needs `cdrskin`. On Windows the audio CD is written by Windows itself. A data CD or DVD needs `xorriso`. A blank disc is written as it is. A disc that already has data is erased only when the drive can do that, and the message names the real failure.
+- Read an audio CD or the music files on a data CD or DVD into the library and open a playlist for that disc. On Linux an audio CD needs `cdparanoia`. On Windows the audio CD is read directly. A data disc is opened with `udisksctl` on Linux when it is not already mounted. `ffmpeg` stores the ripped tracks as FLAC when it is available.
 - Move a library track to Trash, then restore it or delete the file after confirmation.
 
 ## Stack
@@ -51,7 +51,7 @@ Orfeus installs for the current user. The launcher is `~/.local/bin/orfeus`.
 On CachyOS or Arch, install the libraries used to build and the tools used by YouTube import:
 
 ```bash
-sudo pacman -S --needed webkit2gtk-4.1 gtk3 pkg-config file openssl python ffmpeg xorriso cdparanoia udisks2
+sudo pacman -S --needed webkit2gtk-4.1 gtk3 pkg-config file openssl python ffmpeg xorriso libburn cdparanoia udisks2
 ```
 
 Build the AppImage and install it:
@@ -68,7 +68,7 @@ On CachyOS, this installs the native release binary instead of the AppImage:
 ./scripts/cachyos.sh
 ```
 
-Burning needs `xorriso`. An audio CD also needs `ffmpeg`. Listing the drive needs `lsblk`. A blank disc is left alone. A written disc is erased only when it can be rewritten. Reading an audio CD needs `cdparanoia`. Reading music files from a data disc needs `udisks2` when the disc is not already mounted. The tracks are added to the library under a new playlist.
+Burning a data CD or DVD needs `xorriso`. An audio CD needs `ffmpeg` and `cdrskin` (`libburn`). Listing the drive needs `lsblk`. A blank disc is left alone. A written disc is erased only when it can be rewritten. Reading an audio CD needs `cdparanoia`. Reading music files from a data disc needs `udisks2` when the disc is not already mounted. The tracks are added to the library under a new playlist.
 
 ### Uninstall on Linux
 
@@ -122,12 +122,12 @@ Set-ExecutionPolicy -Scope Process Bypass
 The script installs the npm packages and builds the setup wizard:
 
 ```text
-src-tauri\target\release\bundle\nsis\Orfeus_1.7.2_x64-setup.exe
+src-tauri\target\release\bundle\nsis\Orfeus_1.7.3_x64-setup.exe
 ```
 
 The file name follows `version` in `src-tauri/tauri.conf.json`. If Orfeus is already installed, the wizard finds that install (the app id is `app.orfeus.desktop`) and replaces it with this version. Library files stay in the app data folder. The wizard asks you to accept the terms, then whether to install for you or for everyone, then checks this PC. It installs Python, FFmpeg, and xorriso only when they are missing, and adds them to the user PATH. WebView2 is downloaded when Windows does not already have it. The setup is unsigned: if SmartScreen appears, choose More info, then Run anyway. The setup icon and the uninstall icon are the Orfeus icon.
 
-YouTube import needs Python (`py`, `python`, or `python3`) and `ffmpeg` on the PATH. Burning needs `xorriso` and, for an audio CD, `ffmpeg`. The drive list uses Windows PowerShell. A blank disc is left alone. A written disc is erased only when it can be rewritten. Reading an audio CD from Windows needs `cdparanoia` on the PATH. A data disc that is already mounted contributes its music files, and the tracks are added to the library under a new playlist.
+YouTube import needs Python (`py`, `python`, or `python3`) and `ffmpeg` on the PATH. A data CD or DVD needs `xorriso`. An audio CD needs `ffmpeg`; Windows writes it with its own disc burner and reads an audio CD directly. The drive list uses Windows PowerShell. A blank disc is left alone. A written disc is erased only when it can be rewritten. A data disc that is already mounted contributes its music files, and the tracks are added to the library under a new playlist.
 
 ### Uninstall on Windows
 

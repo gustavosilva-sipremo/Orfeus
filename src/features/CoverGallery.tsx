@@ -1,15 +1,25 @@
-import { ChevronLeft, ChevronRight, Images, Trash2, X } from "lucide-react"
-import { useEffect, useMemo, useState, type CSSProperties } from "react"
+import { ChevronLeft, ChevronRight, Star, Trash2, X } from "lucide-react"
+import { useEffect, useMemo, useState, type CSSProperties, type DragEvent } from "react"
 import { FittedImage } from "@/components/Cover"
 import { Pager } from "@/components/Pager"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import * as api from "@/lib/api"
+import { builtinBackground, builtinBackgroundId, forgetFavorite, isBuiltinBackground, toggleFavorite, useAppearance, writeBackground } from "@/lib/appearance"
+import { imageFileFromList, isImagePath, keepBackground, keepBackgroundFile, watchCoverDrop } from "@/lib/covers"
 import { loadCover, localCoverUrl } from "@/lib/media"
 import type { SavedCover } from "@/lib/types"
 import { useSectionReady } from "@/lib/section"
 import { cn, message } from "@/lib/utils"
 import { useLibrary } from "@/stores/library"
+
+const builtinCover: SavedCover = {
+  path: builtinBackgroundId,
+  uses: 0,
+  label: "Orpheus and Eurydice",
+  addedAt: 0,
+  holders: [],
+}
 
 export function CoverGallery() {
   const refresh = useLibrary((state) => state.refresh)
@@ -18,14 +28,19 @@ export function CoverGallery() {
   const [viewing, setViewing] = useState<number | null>(null)
   const [pending, setPending] = useState<SavedCover | null>(null)
   const [removing, setRemoving] = useState(false)
+  const [dragging, setDragging] = useState(false)
   const [order, setOrder] = useState<"newest" | "oldest" | "used">("newest")
+  const { background, favorites } = useAppearance()
   useSectionReady(ready)
   const shown = useMemo(() => {
     const next = [...covers]
     if (order === "used") next.sort((left, right) => right.uses - left.uses || right.addedAt - left.addedAt)
     else next.sort((left, right) => (order === "newest" ? right.addedAt - left.addedAt : left.addedAt - right.addedAt))
-    return next
-  }, [covers, order])
+    const pinned = new Set(favorites)
+    const favoriteCovers = next.filter((cover) => pinned.has(cover.path))
+    const rest = next.filter((cover) => !pinned.has(cover.path))
+    return pinned.has(builtinBackgroundId) ? [builtinCover, ...favoriteCovers, ...rest] : [...favoriteCovers, builtinCover, ...rest]
+  }, [covers, favorites, order])
   const pageSize = 24
   const pages = Math.max(1, Math.ceil(shown.length / pageSize))
   const [page, setPage] = useState(0)
@@ -60,6 +75,28 @@ export function CoverGallery() {
     }
   }, [])
 
+  function remember(path: string) {
+    setCovers((current) => {
+      if (current.some((cover) => cover.path === path)) return current
+      return [{ path, uses: 0, label: "Saved image", addedAt: Math.floor(Date.now() / 1000), holders: [] }, ...current]
+    })
+  }
+
+  useEffect(() => {
+    return watchCoverDrop((path) => {
+      if (!isImagePath(path)) return
+      void keepBackground(path).then(remember).catch((error: unknown) => useLibrary.setState({ error: message(error) }))
+    })
+  }, [])
+
+  function dropPicture(event: DragEvent<HTMLElement>) {
+    event.preventDefault()
+    setDragging(false)
+    const file = imageFileFromList(event.dataTransfer.files)
+    if (!file) return
+    void keepBackgroundFile(file).then(remember).catch((error: unknown) => useLibrary.setState({ error: message(error) }))
+  }
+
   const current = viewing == null ? null : shown[viewing]
 
   useEffect(() => {
@@ -78,7 +115,7 @@ export function CoverGallery() {
     setRemoving(true)
     try {
       await api.deleteCover(pending.path)
-      const next = shown.filter((cover) => cover.path !== pending.path)
+      const next = shown.filter((cover) => cover.path !== pending.path && !isBuiltinBackground(cover.path))
       setCovers(next)
       setViewing((index) => {
         if (index == null) return index
@@ -86,6 +123,8 @@ export function CoverGallery() {
         return Math.min(index, next.length - 1)
       })
       setPending(null)
+      if (pending.path === background) writeBackground(builtinBackgroundId)
+      forgetFavorite(pending.path)
       await refresh()
     } catch (error) {
       useLibrary.setState({ error: message(error) })
@@ -95,13 +134,22 @@ export function CoverGallery() {
   }
 
   return (
-    <section className="flex h-full min-h-0 flex-col">
+    <section
+      className="flex h-full min-h-0 flex-col"
+      onDragOver={(event) => {
+        if (![...event.dataTransfer.types].includes("Files")) return
+        event.preventDefault()
+        setDragging(true)
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={dropPicture}
+    >
       <header className="px-4 py-3 sm:px-6 sm:py-4">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h2 className="serif text-2xl sm:text-3xl">Covers</h2>
             <p className="text-base text-muted-foreground">
-              {ready ? (covers.length === 1 ? "1 saved image" : `${covers.length} saved images`) : "Opening the gallery…"}
+              {ready ? "Drop or paste a picture to save a copy and use it as the background. The painting stays." : "Opening the gallery…"}
             </p>
           </div>
           <select
@@ -116,24 +164,37 @@ export function CoverGallery() {
           </select>
         </div>
       </header>
-      {!ready ? null : covers.length === 0 ? (
-        <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-          <Images className="mb-3 size-10 text-primary" />
-          <h3 className="serif text-3xl">No covers yet</h3>
-          <p className="mt-2 max-w-sm text-base text-muted-foreground">A cover shows up here after you save it on a track or a playlist.</p>
-        </div>
-      ) : (
+      {dragging ? <p className="px-4 text-sm text-muted-foreground sm:px-6">Drop the picture to save it.</p> : null}
+      {!ready ? null : (
         <ul data-wheel-scroll="" className="grid min-h-0 flex-1 auto-rows-max grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] content-start gap-3 overflow-auto px-4 pb-6 sm:px-6">
           {pageCovers.map((cover, offset) => {
             const index = pageStart + offset
+            const locked = isBuiltinBackground(cover.path)
+            const active = locked ? isBuiltinBackground(background) : background === cover.path
+            const favorite = favorites.includes(cover.path)
             return (
             <li key={cover.path}>
-              <div className="relative">
+              <div className={`relative rounded-xl ${active ? "ring-2 ring-primary" : ""}`}>
+                <button
+                  type="button"
+                  aria-label={favorite ? `Remove ${cover.label} from favorites` : `Pin ${cover.label}`}
+                  className="absolute top-2 left-2 z-10 cursor-pointer rounded-md bg-black/70 p-1.5 text-white"
+                  onClick={() => {
+                    const pinned = toggleFavorite(cover.path)
+                    if (pinned) setPage(0)
+                  }}
+                >
+                  <Star className={`size-4 ${favorite ? "fill-amber-200 text-amber-200" : ""}`} />
+                </button>
                 <button type="button" className="w-full cursor-pointer text-left" onClick={() => setViewing(index)}>
                   <LocalCover path={cover.path} className="aspect-square w-full rounded-xl" />
-                  <span className="mt-2 block truncate text-sm">{cover.label}</span>
-                  <span className="text-xs text-muted-foreground">{cover.uses === 1 ? "1 use" : `${cover.uses} uses`}</span>
+                  <span className="mt-2 block truncate px-1 text-sm">{cover.label}</span>
+                  <span className="px-1 text-xs text-muted-foreground">{locked ? "Default background" : cover.uses === 1 ? "1 use" : `${cover.uses} uses`}</span>
                 </button>
+                <button type="button" className="cursor-pointer px-1 pb-2 text-xs text-foreground underline" onClick={() => writeBackground(cover.path)}>
+                  {active ? "Current background" : "Use as background"}
+                </button>
+                {locked ? null : (
                 <button
                   type="button"
                   aria-label={`Delete ${cover.label}`}
@@ -142,26 +203,27 @@ export function CoverGallery() {
                 >
                   <Trash2 className="size-4" />
                 </button>
+                )}
               </div>
             </li>
             )
           })}
         </ul>
       )}
-      {ready && covers.length > 0 ? <Pager page={safePage} pages={pages} onPage={setPage} /> : null}
+      {ready && pages > 1 ? <Pager page={safePage} pages={pages} onPage={setPage} /> : null}
       {current && viewing != null ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/78 p-4" onClick={() => setViewing(null)}>
           <button type="button" className="absolute top-4 right-4 cursor-pointer rounded-md p-2 text-white" aria-label="Close" onClick={() => setViewing(null)}>
             <X className="size-6" />
           </button>
-          {covers.length > 1 ? (
+          {shown.length > 1 ? (
             <button
               type="button"
               className="absolute left-3 cursor-pointer rounded-full bg-black/50 p-3 text-white sm:left-6"
               aria-label="Previous cover"
               onClick={(event) => {
                 event.stopPropagation()
-                setViewing((index) => (index == null ? index : (index - 1 + covers.length) % covers.length))
+                setViewing((index) => (index == null ? index : (index - 1 + shown.length) % shown.length))
               }}
             >
               <ChevronLeft className="size-6" />
@@ -169,25 +231,43 @@ export function CoverGallery() {
           ) : null}
           <figure key={current.path} className="cover-view flex max-h-full max-w-3xl flex-col items-center" onClick={(event) => event.stopPropagation()}>
             <div className="overflow-hidden rounded-2xl">
-              <LocalCover path={current.path} className="cover-drift max-h-[72vh] w-auto max-w-[min(72vh,80vw)] object-contain" />
+              <LocalCover path={current.path} eager className="cover-drift max-h-[72vh] w-auto max-w-[min(72vh,80vw)] object-contain" />
             </div>
             <figcaption className="mt-4 text-center">
               <p className="serif text-2xl">{current.label}</p>
-              <p className="text-sm text-muted-foreground">{current.uses === 1 ? "Used once" : `Used ${current.uses} times`}</p>
-              <Button variant="pigment" size="sm" className="mt-3" onClick={() => setPending(current)}>
-                <Trash2 className="size-4" />
-                Delete
-              </Button>
+              <p className="text-sm text-muted-foreground">{isBuiltinBackground(current.path) ? "The original painting. It stays in the app." : current.uses === 1 ? "Used once" : `Used ${current.uses} times`}</p>
+              <div className="mt-3 flex justify-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const pinned = toggleFavorite(current.path)
+                    if (pinned) setPage(0)
+                  }}
+                >
+                  <Star className={`size-4 ${favorites.includes(current.path) ? "fill-amber-200 text-amber-200" : ""}`} />
+                  {favorites.includes(current.path) ? "Favorited" : "Favorite"}
+                </Button>
+                <Button size="sm" onClick={() => writeBackground(current.path)}>
+                  {(isBuiltinBackground(current.path) ? isBuiltinBackground(background) : background === current.path) ? "Current background" : "Use as background"}
+                </Button>
+                {isBuiltinBackground(current.path) ? null : (
+                  <Button variant="pigment" size="sm" onClick={() => setPending(current)}>
+                    <Trash2 className="size-4" />
+                    Delete
+                  </Button>
+                )}
+              </div>
             </figcaption>
           </figure>
-          {covers.length > 1 ? (
+          {shown.length > 1 ? (
             <button
               type="button"
               className="absolute right-3 cursor-pointer rounded-full bg-black/50 p-3 text-white sm:right-6"
               aria-label="Next cover"
               onClick={(event) => {
                 event.stopPropagation()
-                setViewing((index) => (index == null ? index : (index + 1) % covers.length))
+                setViewing((index) => (index == null ? index : (index + 1) % shown.length))
               }}
             >
               <ChevronRight className="size-6" />
@@ -226,15 +306,16 @@ export function CoverGallery() {
   )
 }
 
-function LocalCover({ path, className, style }: { path: string; className?: string; style?: CSSProperties }) {
-  const direct = localCoverUrl(path)
+function LocalCover({ path, className, style, eager }: { path: string; className?: string; style?: CSSProperties; eager?: boolean }) {
+  const builtin = isBuiltinBackground(path)
+  const direct = builtin ? builtinBackground : localCoverUrl(path)
   const [src, setSrc] = useState<string | null>(direct)
   const [triedFile, setTriedFile] = useState(false)
 
   useEffect(() => {
-    setSrc(localCoverUrl(path))
+    setSrc(builtin ? builtinBackground : localCoverUrl(path))
     setTriedFile(false)
-  }, [path])
+  }, [builtin, path])
 
   if (!src) {
     return <div className={cn("bg-[#111111]", className)} style={style} />
@@ -243,10 +324,11 @@ function LocalCover({ path, className, style }: { path: string; className?: stri
   return (
     <FittedImage
       src={src}
+      eager={eager}
       className={className}
       style={style}
       onError={() => {
-        if (triedFile) {
+        if (builtin || triedFile) {
           setSrc(null)
           return
         }

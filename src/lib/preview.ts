@@ -64,6 +64,7 @@ export const previewPlaylists: Playlist[] = [
     id: "preview-playlist",
     name: "Descida",
     coverPath: null,
+    backgroundPath: "/favicon.svg",
     loopMode: "playlist",
     createdAt: 1,
     favorite: false,

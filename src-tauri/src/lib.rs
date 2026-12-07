@@ -91,6 +91,7 @@ pub fn run() {
             library::list_covers,
             library::delete_cover,
             library::stage_cover,
+            library::keep_image,
             library::delete_track,
             library::list_trash,
             library::restore_track,
