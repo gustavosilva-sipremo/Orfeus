@@ -92,6 +92,19 @@ export function YouTubeDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     rememberDir(key, picked, setDir)
   }
 
+  async function probeLink(target: string) {
+    const next = await api.youtubeProbe(target)
+    const nextResolution = next.kind === "playlist" ? 360 : next.resolutions[0]?.height ?? null
+    const nextRows =
+      next.kind === "playlist" ? next.entries.map((entry) => ({ ...entry, included: true, status: "Queued" as const })) : []
+    setUrl(target)
+    setDetails(next)
+    setProbedUrl(target)
+    setResolution(nextResolution)
+    setRows(nextRows)
+    return { details: next, resolution: nextResolution, rows: nextRows }
+  }
+
   async function lookUp() {
     setError("")
     setDetails(null)
@@ -103,12 +116,7 @@ export function YouTubeDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     }
     setBusy("lookup")
     try {
-      const next = await api.youtubeProbe(checked.url)
-      setUrl(checked.url)
-      setDetails(next)
-      setProbedUrl(checked.url)
-      setResolution(next.kind === "playlist" ? 360 : next.resolutions[0]?.height ?? null)
-      setRows(next.kind === "playlist" ? next.entries.map((entry) => ({ ...entry, included: true, status: "Queued" })) : [])
+      await probeLink(checked.url)
     } catch (reason) {
       setError(message(reason))
     } finally {
@@ -120,13 +128,13 @@ export function YouTubeDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     setRows((current) => current.map((row) => (row.index === index ? { ...row, status } : row)))
   }
 
-  async function saveOne(target: string, title: string) {
+  async function saveOne(target: string, title: string, chosenResolution: number | null) {
     const saved = await api.youtubeDownload({
       url: target,
       audioDir,
       videoDir,
       keepVideo: keep,
-      resolution: keep ? resolution : null,
+      resolution: keep ? chosenResolution : null,
       downloadThumb: thumbs,
     })
     setProgress({ phase: "library", percent: 100, label: "Adding to the library" })
@@ -143,34 +151,49 @@ export function YouTubeDialog({ open, onOpenChange }: { open: boolean; onOpenCha
       setError(checked.error)
       return
     }
-    if (probedUrl !== checked.url || !details) {
-      setError("Look up this link before downloading.")
-      return
-    }
-    if (keep && resolution == null) {
-      setError("Choose a resolution for the video you want to keep.")
-      return
-    }
-    const playlist = details.kind === "playlist" && rows.length > 0
-    if (playlist && !rows.some((row) => row.included)) {
-      setError("Choose at least one item.")
+    if (!audioDir) {
+      setError("Choose a folder for the audio.")
       return
     }
     setError("")
-    setProgress({ phase: "prepare", percent: 0, label: "Preparing the downloader" })
     setBusy("download")
     const savedItems: { title: string; audioPath: string }[] = []
     try {
-      const queue = playlist ? rows : [{ index: 0, title: details.title ?? "Track", author: "", url: checked.url, length: 0, included: true, status: "Queued" }]
+      setProgress({ phase: "prepare", percent: 0, label: "Looking up the link" })
+      let activeDetails = details
+      let activeRows = rows
+      let chosenResolution = resolution
+      let activeUrl = probedUrl
+      if (activeUrl !== checked.url || !activeDetails) {
+        const probed = await probeLink(checked.url)
+        activeDetails = probed.details
+        activeRows = probed.rows
+        chosenResolution = probed.resolution
+        activeUrl = checked.url
+      }
+      if (keep && chosenResolution == null) {
+        setError("Choose a resolution for the video you want to keep.")
+        return
+      }
+      const playlist = activeDetails.kind === "playlist" && activeRows.length > 0
+      const included = new Set(activeRows.filter((row) => row.included).map((row) => row.index))
+      if (playlist && included.size === 0) {
+        setError("Choose at least one item.")
+        return
+      }
+      setProgress({ phase: "prepare", percent: 0, label: "Preparing the downloader" })
+      const queue = playlist
+        ? activeRows
+        : [{ index: 0, title: activeDetails.title ?? "Track", author: "", url: activeUrl, length: 0, included: true, status: "Queued" }]
       for (const row of queue) {
-        if (playlist && !includedRef.current.has(row.index)) {
+        if (playlist && !included.has(row.index)) {
           markRow(row.index, "Skipped")
           continue
         }
         activeRef.current = row.index
         markRow(row.index, "Downloading")
         try {
-          const saved = await saveOne(row.url, row.title)
+          const saved = await saveOne(row.url, row.title, chosenResolution)
           savedItems.push(saved)
           markRow(row.index, "Done")
         } catch (reason) {
@@ -191,11 +214,11 @@ export function YouTubeDialog({ open, onOpenChange }: { open: boolean; onOpenCha
           savedItems.length === 1
             ? `${savedItems[0].title} is in the library.`
             : `${savedItems.length} tracks are in the library.`
-        if (playlist && isSpotifyLink(probedUrl)) {
+        if (playlist && isSpotifyLink(activeUrl)) {
           const trackIds = trackIdsForPaths(savedItems.map((item) => item.audioPath))
           if (trackIds.length) {
             setProgress({ phase: "library", percent: 100, label: "Creating playlist" })
-            const created = await api.createPlaylist((details?.title || "Spotify playlist").trim() || "Spotify playlist")
+            const created = await api.createPlaylist((activeDetails.title || "Spotify playlist").trim() || "Spotify playlist")
             await api.addToPlaylist(created.id, trackIds)
             await useLibrary.getState().refresh()
             useLibrary.setState({ view: { kind: "playlist", id: created.id } })
@@ -212,6 +235,8 @@ export function YouTubeDialog({ open, onOpenChange }: { open: boolean; onOpenCha
       if (!playlist && savedItems.length) onOpenChange(false)
     } catch (reason) {
       setError(message(reason))
+      progressRef.current = null
+      setProgress(null)
     } finally {
       activeRef.current = null
       setBusy(null)
@@ -397,7 +422,7 @@ export function YouTubeDialog({ open, onOpenChange }: { open: boolean; onOpenCha
             ) : null}
             {error ? <p className="text-sm text-pigment">{error}</p> : null}
             <Button
-              disabled={running || !url.trim() || !audioDir || !sameVideo || (keep && resolution == null) || (playlist && !rows.some((row) => row.included))}
+              disabled={running || !url.trim() || !audioDir || (sameVideo && keep && resolution == null) || (sameVideo && playlist && !rows.some((row) => row.included))}
               onClick={() => void download()}
             >
               {busy === "download" ? <CubeLoader size={22} label="Downloading" /> : null}
