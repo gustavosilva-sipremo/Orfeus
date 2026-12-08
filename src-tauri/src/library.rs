@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
@@ -11,8 +11,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use walkdir::WalkDir;
 
 use crate::models::{
-    CoverDto, CoverHolder, ImportProgress, ImportReport, LyricAlt, PlaylistDto, SavePlaylist,
-    ShelfDto, TrackDto, UpdateTrack, WatchedFolder,
+    ImportProgress, ImportReport, LyricAlt, PlaylistDto, SavePlaylist, ShelfDto, TrackDto,
+    UpdateTrack, WatchedFolder,
 };
 use crate::tags;
 use crate::util::{self, now_secs};
@@ -27,6 +27,12 @@ pub fn list_tracks(app: AppHandle, state: State<AppState>) -> Result<Vec<TrackDt
     };
     schedule_upkeep(app);
     Ok(tracks)
+}
+
+#[tauri::command]
+pub fn get_track(state: State<AppState>, id: String) -> Result<TrackDto, String> {
+    let conn = state.db.lock().map_err(|err| err.to_string())?;
+    query_track(&conn, &id)?.ok_or_else(|| "Track not found.".into())
 }
 
 fn schedule_upkeep(app: AppHandle) {
@@ -55,19 +61,13 @@ fn schedule_upkeep(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn list_covers(state: State<AppState>) -> Result<Vec<CoverDto>, String> {
-    let conn = state.db.lock().map_err(|err| err.to_string())?;
-    saved_covers(&conn, &state.data_dir)
-}
-
-#[tauri::command]
 pub fn delete_cover(state: State<AppState>, path: String) -> Result<(), String> {
-    if protected_cover(&path) {
+    if crate::covers::protected_cover(&path) {
         return Err("The default background and the app icon stay in the app.".into());
     }
     let conn = state.db.lock().map_err(|err| err.to_string())?;
     let playing = state.audio.current_track_id();
-    forget_cover(&conn, &state.data_dir, &path)?;
+    crate::covers::forget_cover(&conn, &state.data_dir, &path)?;
     if playing.is_empty() {
         return Ok(());
     }
@@ -81,68 +81,6 @@ pub fn delete_cover(state: State<AppState>, path: String) -> Result<(), String> 
     Ok(())
 }
 
-#[tauri::command]
-pub fn keep_image(state: State<AppState>, source: String) -> Result<String, String> {
-    let bytes = fs::read(Path::new(&source)).map_err(|err| err.to_string())?;
-    if bytes.len() > 20 * 1024 * 1024 {
-        return Err("The image is larger than 20 MB.".into());
-    }
-    let ext = util::image_ext(&bytes)
-        .ok_or_else(|| "Unsupported image. Use JPG, PNG, WebP, GIF, or AVIF.".to_string())?;
-    for folder in ["covers", "playlist-covers", "backgrounds"] {
-        let Ok(entries) = fs::read_dir(state.data_dir.join(folder)) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(meta) = entry.metadata() else {
-                continue;
-            };
-            if !path.is_file() || meta.len() != bytes.len() as u64 {
-                continue;
-            }
-            if fs::read(&path).ok().as_deref() == Some(bytes.as_slice()) {
-                return Ok(path.to_string_lossy().to_string());
-            }
-        }
-    }
-    let dir = state.data_dir.join("backgrounds");
-    fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
-    let dest = dir.join(format!("{}.{}", uuid::Uuid::new_v4(), ext));
-    fs::write(&dest, &bytes).map_err(|err| err.to_string())?;
-    Ok(dest.to_string_lossy().to_string())
-}
-
-#[tauri::command]
-pub fn stage_cover(state: State<AppState>, bytes: Vec<u8>) -> Result<String, String> {
-    if bytes.len() > 20 * 1024 * 1024 {
-        return Err("The image is larger than 20 MB.".into());
-    }
-    let ext = util::image_ext(&bytes)
-        .ok_or_else(|| "Unsupported image. Use JPG, PNG, WebP, GIF, or AVIF.".to_string())?;
-    let dir = state.data_dir.join("cover-drops");
-    fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
-    sweep_old_drops(&dir);
-    let dest = dir.join(format!("{}.{}", uuid::Uuid::new_v4(), ext));
-    fs::write(&dest, &bytes).map_err(|err| err.to_string())?;
-    Ok(dest.to_string_lossy().to_string())
-}
-
-#[tauri::command]
-pub fn read_image(path: String) -> Result<tauri::ipc::Response, String> {
-    let source = PathBuf::from(&path);
-    if !source.is_file() {
-        return Err("Image not found.".into());
-    }
-    let bytes = fs::read(&source).map_err(|err| err.to_string())?;
-    if bytes.len() > 20 * 1024 * 1024 {
-        return Err("The image is larger than 20 MB.".into());
-    }
-    if util::image_ext(&bytes).is_none() {
-        return Err("This file is not a supported image.".into());
-    }
-    Ok(tauri::ipc::Response::new(bytes))
-}
 
 #[tauri::command]
 pub fn import_paths(
@@ -313,7 +251,7 @@ pub fn update_track(state: State<AppState>, input: UpdateTrack) -> Result<TrackD
         }
     }
     if let Some(source) = input.cover_source.as_deref() {
-        let stored = store_image(&state.data_dir.join("covers"), &input.id, Path::new(source))?;
+        let stored = crate::covers::store_image(&state.data_dir.join("covers"), &input.id, Path::new(source))?;
         if let Some(previous) = cover_path.replace(stored) {
             if previous != cover_path.clone().unwrap_or_default() {
                 retired.push(previous);
@@ -340,7 +278,7 @@ pub fn update_track(state: State<AppState>, input: UpdateTrack) -> Result<TrackD
     )
     .map_err(|err| err.to_string())?;
     for path in retired {
-        release_cover(&conn, &state.data_dir, &path);
+        crate::covers::release_cover(&conn, &state.data_dir, &path);
     }
     let dto = query_track(&conn, &input.id)?.ok_or_else(|| "Track not found.".to_string())?;
     drop(conn);
@@ -444,7 +382,7 @@ pub fn save_playlist(state: State<AppState>, input: SavePlaylist) -> Result<Play
         .map_err(|err| err.to_string())?;
     }
     if let Some(source) = input.cover_source.as_deref() {
-        let stored = store_image(
+        let stored = crate::covers::store_image(
             &state.data_dir.join("playlist-covers"),
             &input.id,
             Path::new(source),
@@ -471,7 +409,7 @@ pub fn save_playlist(state: State<AppState>, input: SavePlaylist) -> Result<Play
         .map_err(|err| err.to_string())?;
     }
     if let Some(source) = input.background_source.as_deref() {
-        let stored = store_image(
+        let stored = crate::covers::store_image(
             &state.data_dir.join("backgrounds"),
             &format!("{}-bg", input.id),
             Path::new(source),
@@ -488,7 +426,7 @@ pub fn save_playlist(state: State<AppState>, input: SavePlaylist) -> Result<Play
         .map_err(|err| err.to_string())?;
     }
     for path in retired {
-        release_cover(&conn, &state.data_dir, &path);
+        crate::covers::release_cover(&conn, &state.data_dir, &path);
     }
     if let Some(track_ids) = input.track_ids.as_ref() {
         replace_playlist_tracks(&conn, &input.id, track_ids)?;
@@ -505,10 +443,10 @@ pub fn delete_playlist(state: State<AppState>, id: String) -> Result<(), String>
     conn.execute("DELETE FROM playlists WHERE id = ?1", [&id])
         .map_err(|err| err.to_string())?;
     if let Some(cover) = cover {
-        release_cover(&conn, &state.data_dir, &cover);
+        crate::covers::release_cover(&conn, &state.data_dir, &cover);
     }
     if let Some(background) = background {
-        release_cover(&conn, &state.data_dir, &background);
+        crate::covers::release_cover(&conn, &state.data_dir, &background);
     }
     Ok(())
 }
@@ -605,12 +543,17 @@ pub fn move_playlist_track(
 pub fn query_tracks(conn: &Connection) -> Result<Vec<TrackDto>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, path, storage, title, artist, album, duration_ms, cover_path, lyrics, synced_lyrics, gain, missing, added_at, shelf_id, lyric_alts
+            "SELECT id, path, storage, title, artist, album, duration_ms, cover_path,
+                    CASE WHEN length(trim(COALESCE(lyrics, ''))) > 0
+                      OR length(trim(COALESCE(synced_lyrics, ''))) > 0
+                      OR length(trim(COALESCE(lyric_alts, ''))) > 2
+                    THEN 1 ELSE 0 END,
+                    gain, missing, added_at, shelf_id
              FROM tracks WHERE deleted_at IS NULL ORDER BY sort_index ASC, added_at DESC, title COLLATE NOCASE",
         )
         .map_err(|err| err.to_string())?;
     let rows = stmt
-        .query_map([], map_track)
+        .query_map([], map_track_summary)
         .map_err(|err| err.to_string())?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|err| err.to_string())
@@ -619,12 +562,17 @@ pub fn query_tracks(conn: &Connection) -> Result<Vec<TrackDto>, String> {
 fn query_trash(conn: &Connection) -> Result<Vec<TrackDto>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, path, storage, title, artist, album, duration_ms, cover_path, lyrics, synced_lyrics, gain, missing, added_at, shelf_id, lyric_alts
+            "SELECT id, path, storage, title, artist, album, duration_ms, cover_path,
+                    CASE WHEN length(trim(COALESCE(lyrics, ''))) > 0
+                      OR length(trim(COALESCE(synced_lyrics, ''))) > 0
+                      OR length(trim(COALESCE(lyric_alts, ''))) > 2
+                    THEN 1 ELSE 0 END,
+                    gain, missing, added_at, shelf_id
              FROM tracks WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, title COLLATE NOCASE",
         )
         .map_err(|err| err.to_string())?;
     let rows = stmt
-        .query_map([], map_track)
+        .query_map([], map_track_summary)
         .map_err(|err| err.to_string())?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|err| err.to_string())
@@ -1281,6 +1229,10 @@ fn collect_audio(paths: &[String], recursive: bool) -> Vec<PathBuf> {
 }
 
 fn refresh_missing(conn: &Connection) -> Result<(), String> {
+    let mut slot = FILE_FACTS.lock().map_err(|err| err.to_string())?;
+    if slot.as_ref().is_some_and(|facts| facts.at.elapsed() < Duration::from_secs(2)) {
+        return Ok(());
+    }
     let mut stmt = conn
         .prepare("SELECT id, path, missing FROM tracks")
         .map_err(|err| err.to_string())?;
@@ -1295,8 +1247,14 @@ fn refresh_missing(conn: &Connection) -> Result<(), String> {
         .map_err(|err| err.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|err| err.to_string())?;
+    drop(stmt);
+    let mut sizes = HashMap::new();
     for (id, path, missing) in rows {
-        let flag = if Path::new(&path).exists() { 0 } else { 1 };
+        let meta = fs::metadata(&path).ok();
+        let flag = i64::from(meta.is_none());
+        if let Some(meta) = meta {
+            sizes.insert(path, meta.len());
+        }
         if flag != missing {
             conn.execute(
                 "UPDATE tracks SET missing = ?1 WHERE id = ?2",
@@ -1305,16 +1263,35 @@ fn refresh_missing(conn: &Connection) -> Result<(), String> {
             .map_err(|err| err.to_string())?;
         }
     }
+    *slot = Some(FileFacts {
+        at: Instant::now(),
+        sizes,
+    });
     Ok(())
+}
+
+struct FileFacts {
+    at: Instant,
+    sizes: HashMap<String, u64>,
+}
+
+static FILE_FACTS: Mutex<Option<FileFacts>> = Mutex::new(None);
+
+fn cached_size(path: &str) -> u64 {
+    FILE_FACTS
+        .lock()
+        .ok()
+        .and_then(|slot| slot.as_ref().and_then(|facts| facts.sizes.get(path).copied()))
+        .unwrap_or_else(|| fs::metadata(path).map(|meta| meta.len()).unwrap_or(0))
 }
 
 fn parse_lyric_alts(raw: String) -> Vec<LyricAlt> {
     serde_json::from_str(&raw).unwrap_or_default()
 }
 
-fn map_track(row: &rusqlite::Row<'_>) -> rusqlite::Result<TrackDto> {
+fn map_track_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<TrackDto> {
     let path: String = row.get(1)?;
-    let size_bytes = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+    let size_bytes = cached_size(&path);
     Ok(TrackDto {
         id: row.get(0)?,
         path,
@@ -1324,14 +1301,43 @@ fn map_track(row: &rusqlite::Row<'_>) -> rusqlite::Result<TrackDto> {
         album: row.get(5)?,
         duration_ms: row.get(6)?,
         cover_path: row.get(7)?,
-        lyrics: row.get(8)?,
-        synced_lyrics: row.get(9)?,
+        lyrics: String::new(),
+        synced_lyrics: String::new(),
+        lyric_alts: Vec::new(),
+        gain: row.get(9)?,
+        missing: row.get::<_, i64>(10)? != 0,
+        added_at: row.get(11)?,
+        shelf_id: row.get(12)?,
+        size_bytes,
+        has_lyrics: row.get::<_, i64>(8)? != 0,
+    })
+}
+
+fn map_track(row: &rusqlite::Row<'_>) -> rusqlite::Result<TrackDto> {
+    let path: String = row.get(1)?;
+    let size_bytes = cached_size(&path);
+    let lyrics: String = row.get(8)?;
+    let synced_lyrics: String = row.get(9)?;
+    let lyric_alts = parse_lyric_alts(row.get(14).unwrap_or_default());
+    let has_lyrics = !lyrics.trim().is_empty() || !synced_lyrics.trim().is_empty() || !lyric_alts.is_empty();
+    Ok(TrackDto {
+        id: row.get(0)?,
+        path,
+        storage: row.get(2)?,
+        title: row.get(3)?,
+        artist: row.get(4)?,
+        album: row.get(5)?,
+        duration_ms: row.get(6)?,
+        cover_path: row.get(7)?,
+        lyrics,
+        synced_lyrics,
         gain: row.get(10)?,
         missing: row.get::<_, i64>(11)? != 0,
         added_at: row.get(12)?,
         shelf_id: row.get(13)?,
-        lyric_alts: parse_lyric_alts(row.get(14).unwrap_or_default()),
+        lyric_alts,
         size_bytes,
+        has_lyrics,
     })
 }
 
@@ -1482,371 +1488,6 @@ fn renumber(conn: &Connection, playlist_id: &str) -> Result<(), String> {
     replace_playlist_tracks(conn, playlist_id, &ids)
 }
 
-fn sweep_old_drops(dir: &Path) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let cutoff = std::time::SystemTime::now()
-        .checked_sub(std::time::Duration::from_secs(86_400))
-        .unwrap_or(std::time::UNIX_EPOCH);
-    for entry in entries.flatten() {
-        let Ok(meta) = entry.metadata() else {
-            continue;
-        };
-        if meta.modified().ok().is_some_and(|time| time < cutoff) {
-            let _ = fs::remove_file(entry.path());
-        }
-    }
-}
-
-fn saved_covers(conn: &Connection, data_dir: &Path) -> Result<Vec<CoverDto>, String> {
-    let mut groups: HashMap<String, CoverGroup> = HashMap::new();
-    for folder in ["covers", "playlist-covers", "backgrounds"] {
-        let dir = data_dir.join(folder);
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_file() || !is_saved_image_name(&path) {
-                continue;
-            }
-            let stored = path.to_string_lossy().to_string();
-            let added_at = entry
-                .metadata()
-                .ok()
-                .and_then(|meta| meta.modified().ok())
-                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|time| time.as_secs() as i64)
-                .unwrap_or(0);
-            groups.insert(
-                stored.clone(),
-                CoverGroup {
-                    path: stored,
-                    holders: Vec::new(),
-                    added_at,
-                },
-            );
-        }
-    }
-    let mut tracks = conn
-        .prepare("SELECT id, title, artist, cover_path FROM tracks WHERE cover_path IS NOT NULL AND deleted_at IS NULL ORDER BY title COLLATE NOCASE")
-        .map_err(|err| err.to_string())?;
-    let track_rows = tracks
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-            ))
-        })
-        .map_err(|err| err.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| err.to_string())?;
-    drop(tracks);
-    for (id, title, artist, cover) in track_rows {
-        let Some(group) = groups.get_mut(&cover) else {
-            continue;
-        };
-        group.holders.push(CoverHolder {
-            kind: "track".into(),
-            id,
-            title,
-            detail: artist,
-        });
-    }
-    let mut playlists = conn
-        .prepare("SELECT id, name, cover_path FROM playlists WHERE cover_path IS NOT NULL ORDER BY name COLLATE NOCASE")
-        .map_err(|err| err.to_string())?;
-    let playlist_rows = playlists
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        })
-        .map_err(|err| err.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| err.to_string())?;
-    drop(playlists);
-    for (id, name, cover) in playlist_rows {
-        let Some(group) = groups.get_mut(&cover) else {
-            continue;
-        };
-        group.holders.push(CoverHolder {
-            kind: "playlist".into(),
-            id,
-            title: name,
-            detail: String::new(),
-        });
-    }
-    collapse_duplicate_covers(conn, data_dir, &mut groups);
-    groups.retain(|path, group| {
-        if !group.holders.is_empty() || is_background_file(data_dir, path) {
-            return true;
-        }
-        let unused_search = Path::new(path)
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with("incoming-"));
-        if unused_search {
-            util::remove_inside(data_dir, path);
-        }
-        false
-    });
-    let mut covers: Vec<CoverDto> = groups
-        .into_values()
-        .map(|group| {
-            let titles: Vec<String> = group
-                .holders
-                .iter()
-                .map(|holder| holder.title.clone())
-                .collect();
-            CoverDto {
-                path: group.path.clone(),
-                uses: titles.len() as u32,
-                label: if titles.is_empty() {
-                    "Saved image".into()
-                } else {
-                    cover_label(&titles)
-                },
-                added_at: group.added_at,
-                holders: group.holders,
-            }
-        })
-        .collect();
-    covers.sort_by(|left, right| {
-        right
-            .uses
-            .cmp(&left.uses)
-            .then_with(|| left.path.cmp(&right.path))
-    });
-    Ok(covers)
-}
-
-fn collapse_duplicate_covers(
-    conn: &Connection,
-    data_dir: &Path,
-    groups: &mut HashMap<String, CoverGroup>,
-) {
-    let mut by_len: HashMap<u64, Vec<String>> = HashMap::new();
-    for path in groups.keys() {
-        let Ok(meta) = fs::metadata(path) else {
-            continue;
-        };
-        by_len.entry(meta.len()).or_default().push(path.clone());
-    }
-    let mut by_hash: HashMap<String, Vec<String>> = HashMap::new();
-    for paths in by_len.into_values() {
-        if paths.len() < 2 {
-            continue;
-        }
-        for path in paths {
-            let Ok(bytes) = fs::read(&path) else {
-                continue;
-            };
-            by_hash
-                .entry(hex::encode(Sha256::digest(bytes)))
-                .or_default()
-                .push(path);
-        }
-    }
-    for paths in by_hash.into_values() {
-        if paths.len() < 2 {
-            continue;
-        }
-        let Some(keeper) = paths
-            .iter()
-            .max_by_key(|path| {
-                groups
-                    .get(*path)
-                    .map(|group| group.holders.len())
-                    .unwrap_or(0)
-            })
-            .cloned()
-        else {
-            continue;
-        };
-        for path in paths {
-            if path == keeper {
-                continue;
-            }
-            let _ = conn.execute(
-                "UPDATE tracks SET cover_path = ?1 WHERE cover_path = ?2",
-                params![keeper, path],
-            );
-            let _ = conn.execute(
-                "UPDATE playlists SET cover_path = ?1 WHERE cover_path = ?2",
-                params![keeper, path],
-            );
-            let _ = conn.execute(
-                "UPDATE playlists SET background_path = ?1 WHERE background_path = ?2",
-                params![keeper, path],
-            );
-            if let Some(group) = groups.remove(&path) {
-                if let Some(kept) = groups.get_mut(&keeper) {
-                    kept.holders.extend(group.holders);
-                }
-            }
-            util::remove_inside(data_dir, &path);
-        }
-    }
-}
-
-struct CoverGroup {
-    path: String,
-    holders: Vec<CoverHolder>,
-    added_at: i64,
-}
-
-fn is_background_file(data_dir: &Path, path: &str) -> bool {
-    Path::new(path).starts_with(data_dir.join("backgrounds"))
-}
-
-fn is_saved_image_name(path: &Path) -> bool {
-    matches!(
-        path.extension()
-            .and_then(|ext| ext.to_str())
-            .map(|ext| ext.to_ascii_lowercase())
-            .as_deref(),
-        Some("png" | "jpg" | "jpeg" | "webp" | "gif" | "avif")
-    )
-}
-
-fn protected_cover(path: &str) -> bool {
-    let normalized = path.replace('\\', "/");
-    normalized == "builtin:rubens"
-        || normalized == "/favicon.svg"
-        || normalized.ends_with("/favicon.svg")
-        || normalized.ends_with("Orpheus_and_Eurydice_by_Peter_Paul_Rubens.jpg")
-}
-
-fn forget_cover(conn: &Connection, data_dir: &Path, path: &str) -> Result<(), String> {
-    if protected_cover(path) {
-        return Err("The default background and the app icon stay in the app.".into());
-    }
-    let file = local_cover_file(data_dir, path)?;
-    let stored = file.to_string_lossy().to_string();
-    conn.execute(
-        "UPDATE tracks SET cover_path = NULL WHERE cover_path = ?1 OR cover_path = ?2",
-        params![path, stored],
-    )
-    .map_err(|err| err.to_string())?;
-    conn.execute(
-        "UPDATE playlists SET cover_path = NULL WHERE cover_path = ?1 OR cover_path = ?2",
-        params![path, stored],
-    )
-    .map_err(|err| err.to_string())?;
-    conn.execute(
-        "UPDATE playlists SET background_path = NULL WHERE background_path = ?1 OR background_path = ?2",
-        params![path, stored],
-    )
-    .map_err(|err| err.to_string())?;
-    fs::remove_file(&file).map_err(|err| err.to_string())?;
-    Ok(())
-}
-
-fn local_cover_file(data_dir: &Path, path: &str) -> Result<PathBuf, String> {
-    let target = Path::new(path);
-    if !target.is_file() {
-        return Err("That cover is no longer on disk.".into());
-    }
-    let file = target.canonicalize().map_err(|err| err.to_string())?;
-    let allowed = ["covers", "playlist-covers", "backgrounds"].iter().any(|folder| {
-        let root = data_dir.join(folder);
-        let root = root.canonicalize().unwrap_or(root);
-        file.starts_with(&root)
-    });
-    if !allowed {
-        return Err("Only covers saved in the library can be removed.".into());
-    }
-    Ok(file)
-}
-
-fn cover_label(titles: &[String]) -> String {
-    match titles {
-        [] => "Saved cover".to_string(),
-        [title] => title.clone(),
-        [title, _] => format!("{title} and 1 more"),
-        [title, ..] => format!("{title} and {} more", titles.len() - 1),
-    }
-}
-
-pub fn store_image(dir: &Path, id: &str, source: &Path) -> Result<String, String> {
-    let bytes = fs::read(source).map_err(|err| err.to_string())?;
-    if bytes.len() > 20 * 1024 * 1024 {
-        return Err("The image is larger than 20 MB.".into());
-    }
-    let ext = util::image_ext(&bytes)
-        .ok_or_else(|| "Unsupported image. Use JPG, PNG, WebP, GIF, or AVIF.".to_string())?;
-    fs::create_dir_all(dir).map_err(|err| err.to_string())?;
-    if let Some(existing) = identical_saved_image(dir, &bytes) {
-        drop_owned_copies(dir, id, Some(Path::new(&existing)));
-        return Ok(existing);
-    }
-    drop_owned_copies(dir, id, None);
-    let dest = dir.join(format!("{id}-{}.{}", uuid::Uuid::new_v4(), ext));
-    fs::write(&dest, &bytes).map_err(|err| err.to_string())?;
-    Ok(dest.to_string_lossy().to_string())
-}
-
-fn identical_saved_image(dir: &Path, bytes: &[u8]) -> Option<String> {
-    let parent = dir.parent()?;
-    for folder in ["covers", "playlist-covers"] {
-        let Ok(entries) = fs::read_dir(parent.join(folder)) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file() && fs::read(&path).ok().as_deref() == Some(bytes) {
-                return Some(path.to_string_lossy().to_string());
-            }
-        }
-    }
-    None
-}
-
-fn drop_owned_copies(dir: &Path, id: &str, keep: Option<&Path>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if !(name.starts_with(&format!("{id}.")) || name.starts_with(&format!("{id}-"))) {
-            continue;
-        }
-        if keep.is_some_and(|path| path == entry.path()) {
-            continue;
-        }
-        let _ = fs::remove_file(entry.path());
-    }
-}
-
-fn release_cover(conn: &Connection, data_dir: &Path, path: &str) {
-    if protected_cover(path) {
-        return;
-    }
-    let tracks: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM tracks WHERE cover_path = ?1",
-            [path],
-            |row| row.get(0),
-        )
-        .unwrap_or(1);
-    let playlists: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM playlists WHERE cover_path = ?1 OR background_path = ?1",
-            [path],
-            |row| row.get(0),
-        )
-        .unwrap_or(1);
-    if tracks + playlists == 0 {
-        util::remove_inside(data_dir, path);
-    }
-}
 
 fn finite_unit(value: f32, fallback: f32) -> f32 {
     if value.is_finite() {
@@ -2038,7 +1679,7 @@ mod tests {
             )
             .unwrap();
         }
-        let covers = saved_covers(&conn, &root).unwrap();
+        let covers = crate::covers::saved_covers(&conn, &root).unwrap();
         assert_eq!(covers.len(), 1);
         assert_eq!(covers[0].uses, 2);
         assert_eq!(covers[0].holders.len(), 2);
@@ -2062,10 +1703,10 @@ mod tests {
             )
             .unwrap();
         }
-        let listed = saved_covers(&conn, &root).unwrap();
+        let listed = crate::covers::saved_covers(&conn, &root).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].holders.len(), 2);
-        forget_cover(&conn, &root, &stored).unwrap();
+        crate::covers::forget_cover(&conn, &root, &stored).unwrap();
         let left: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM tracks WHERE cover_path IS NOT NULL",
@@ -2075,7 +1716,7 @@ mod tests {
             .unwrap();
         assert_eq!(left, 0);
         assert!(!cover.exists());
-        assert!(saved_covers(&conn, &root).unwrap().is_empty());
+        assert!(crate::covers::saved_covers(&conn, &root).unwrap().is_empty());
         let _ = fs::remove_dir_all(root);
     }
 
@@ -2086,7 +1727,7 @@ mod tests {
         let conn = crate::db::open(&root.join("library.db")).unwrap();
         let unused = root.join("covers").join("incoming-search.jpg");
         fs::write(&unused, b"\xFF\xD8\xFF\x00search").unwrap();
-        assert!(saved_covers(&conn, &root).unwrap().is_empty());
+        assert!(crate::covers::saved_covers(&conn, &root).unwrap().is_empty());
         assert!(!unused.exists());
         let _ = fs::remove_dir_all(root);
     }
@@ -2098,7 +1739,7 @@ mod tests {
         let conn = crate::db::open(&root.join("library.db")).unwrap();
         let image = root.join("backgrounds").join("room.jpg");
         fs::write(&image, b"\xFF\xD8\xFF\x00bg").unwrap();
-        let covers = saved_covers(&conn, &root).unwrap();
+        let covers = crate::covers::saved_covers(&conn, &root).unwrap();
         assert_eq!(covers.len(), 1);
         assert_eq!(covers[0].uses, 0);
         assert_eq!(covers[0].label, "Saved image");
@@ -2116,12 +1757,12 @@ mod tests {
             "/favicon.svg",
             "/images/Orpheus_and_Eurydice_by_Peter_Paul_Rubens.jpg",
         ] {
-            let err = forget_cover(&conn, &root, path).unwrap_err();
+            let err = crate::covers::forget_cover(&conn, &root, path).unwrap_err();
             assert!(err.contains("stay in the app"), "{path}: {err}");
         }
         let painting = root.join("covers").join("Orpheus_and_Eurydice_by_Peter_Paul_Rubens.jpg");
         fs::write(&painting, b"\xFF\xD8\xFF\x00painting").unwrap();
-        let err = forget_cover(&conn, &root, &painting.to_string_lossy()).unwrap_err();
+        let err = crate::covers::forget_cover(&conn, &root, &painting.to_string_lossy()).unwrap_err();
         assert!(err.contains("stay in the app"));
         assert!(painting.is_file());
         let _ = fs::remove_dir_all(root);

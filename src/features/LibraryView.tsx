@@ -42,13 +42,15 @@ export function LibraryView() {
   }, [shelfId])
 
   async function saveGain(track: Track, gain: number) {
+    const full = api.desktop() ? await api.getTrack(track.id) : track
     await useLibrary.getState().updateTrack({
       id: track.id,
-      title: track.title,
-      artist: track.artist,
-      album: track.album,
-      lyrics: track.lyrics,
-      syncedLyrics: track.syncedLyrics,
+      title: full.title,
+      artist: full.artist,
+      album: full.album,
+      lyrics: full.lyrics,
+      syncedLyrics: full.syncedLyrics,
+      lyricAlts: full.lyricAlts,
       gain,
     })
     setVolumeTrack((current) => (current?.id === track.id ? { ...current, gain } : current))

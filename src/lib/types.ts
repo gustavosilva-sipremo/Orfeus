@@ -17,6 +17,7 @@ export type Track = {
   addedAt: number
   shelfId: string
   sizeBytes: number
+  hasLyrics: boolean
 }
 
 export type ShelfKind = "music" | "podcast"

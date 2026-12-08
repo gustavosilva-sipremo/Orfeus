@@ -41,9 +41,13 @@ function readChrome(listingKey: string): { mode: Mode; size: number; filter: Fil
   }
 }
 
-function publishTools(listingKey: string, open: boolean) {
+function writeChrome(listingKey: string, patch: Partial<{ mode: Mode; size: number; filter: Filter; sort: Sort; tools: boolean }>) {
   const chrome = readChrome(listingKey)
-  localStorage.setItem(storageKey(listingKey), JSON.stringify({ ...chrome, tools: open }))
+  localStorage.setItem(storageKey(listingKey), JSON.stringify({ ...chrome, ...patch }))
+}
+
+function publishTools(listingKey: string, open: boolean) {
+  writeChrome(listingKey, { tools: open })
   window.dispatchEvent(new CustomEvent(toolsEvent, { detail: listingKey }))
 }
 
@@ -113,14 +117,14 @@ export function TrackBrowse({
   const [toolsOpen] = useToolsOpen(listingKey)
 
   useEffect(() => {
-    localStorage.setItem(`orfeus-listing-${listingKey}`, JSON.stringify({ mode, size, filter, sort, tools: toolsOpen }))
-  }, [filter, listingKey, mode, size, sort, toolsOpen])
+    writeChrome(listingKey, { mode, size, filter, sort })
+  }, [filter, listingKey, mode, size, sort])
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase()
     const filtered = tracks.filter((track) => {
       if (needle && !`${track.title} ${track.artist} ${track.album}`.toLowerCase().includes(needle)) return false
-      if (filter === "lyrics") return track.lyrics.trim().length > 0
+      if (filter === "lyrics") return track.hasLyrics || track.lyrics.trim().length > 0
       if (filter === "cover") return !track.coverPath
       if (filter === "missing") return track.missing
       return true

@@ -28,6 +28,7 @@ pub struct TrackDto {
     pub added_at: i64,
     pub shelf_id: String,
     pub size_bytes: u64,
+    pub has_lyrics: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

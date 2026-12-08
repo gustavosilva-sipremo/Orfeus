@@ -5,7 +5,9 @@ import { quietBands, StageCanvas } from "@/components/Visualizer"
 import { Button } from "@/components/ui/button"
 import { Slider } from "@/components/ui/slider"
 import { artistLabel, formatClock } from "@/lib/format"
+import * as api from "@/lib/api"
 import { activeLine, parseLyrics, plainFromLrc, shiftLrc, stampLine } from "@/lib/lyrics"
+import type { Track } from "@/lib/types"
 import { message } from "@/lib/utils"
 import { useLibrary } from "@/stores/library"
 import { usePlayer } from "@/stores/player"
@@ -196,18 +198,36 @@ function LyricStage({ trackId }: { trackId: string }) {
   const [plain, setPlain] = useState("")
   const [version, setVersion] = useState("main")
   const [note, setNote] = useState<string | null>(null)
+  const [words, setWords] = useState<Track | null>(null)
   const activeRef = useRef<HTMLButtonElement>(null)
   const scrollerRef = useRef<HTMLDivElement>(null)
+  const song = words ?? track
 
   useEffect(() => {
-    setDraft(track?.syncedLyrics ?? "")
-    setPlain(track?.lyrics ?? "")
+    let alive = true
+    const listed = useLibrary.getState().tracks.find((item) => item.id === trackId) ?? null
+    const ready = listed && (listed.lyrics.trim() || listed.syncedLyrics.trim() || listed.lyricAlts.length) ? listed : null
+    setWords(ready)
+    setDraft(ready?.syncedLyrics ?? "")
+    setPlain(ready?.lyrics ?? "")
     setVersion("main")
-    setSynced(Boolean(track?.syncedLyrics.trim()))
+    setSynced(Boolean(ready?.syncedLyrics.trim()))
     const stored = Number(localStorage.getItem(offsetKey(trackId)))
     setOffset(Number.isFinite(stored) ? stored : 0)
     setNote(null)
-  }, [track?.lyrics, track?.syncedLyrics, trackId])
+    if (!api.desktop()) return () => { alive = false }
+    void api.getTrack(trackId).then((full) => {
+      if (!alive) return
+      setWords(full)
+      setDraft(full.syncedLyrics)
+      setPlain(full.lyrics)
+      setVersion("main")
+      setSynced(Boolean(full.syncedLyrics.trim()))
+    }).catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [trackId])
 
   const lines = parseLyrics(draft, plain)
   const current = synced ? activeLine(lines, position, offset) : -1
@@ -231,21 +251,22 @@ function LyricStage({ trackId }: { trackId: string }) {
   }, [current])
 
   async function saveLyrics(nextSynced: string, nextPlain?: string) {
-    if (!track) return
+    if (!song) return
     setDraft(nextSynced)
     await updateTrack({
-      id: track.id,
-      title: track.title,
-      artist: track.artist,
-      album: track.album,
-      lyrics: nextPlain ?? (plainFromLrc(nextSynced) || track.lyrics),
+      id: song.id,
+      title: song.title,
+      artist: song.artist,
+      album: song.album,
+      lyrics: nextPlain ?? (plainFromLrc(nextSynced) || song.lyrics),
       syncedLyrics: nextSynced,
-      gain: track.gain,
+      lyricAlts: song.lyricAlts,
+      gain: song.gain,
     })
   }
 
   async function mark(index: number) {
-    if (!track) return
+    if (!song) return
     const next = stampLine(lines, index, Math.max(0, position + offset))
     try {
       await saveLyrics(next)
@@ -269,15 +290,15 @@ function LyricStage({ trackId }: { trackId: string }) {
   }
 
   function showVersion(next: string) {
-    if (!track) return
+    if (!song) return
     setVersion(next)
     if (next === "main") {
-      setDraft(track.syncedLyrics)
-      setPlain(track.lyrics)
-      setSynced(Boolean(track.syncedLyrics.trim()))
+      setDraft(song.syncedLyrics)
+      setPlain(song.lyrics)
+      setSynced(Boolean(song.syncedLyrics.trim()))
       return
     }
-    const alt = track.lyricAlts.find((item) => item.label === next)
+    const alt = song.lyricAlts.find((item) => item.label === next)
     if (!alt) return
     setDraft(alt.syncedLyrics)
     setPlain(alt.lyrics)
@@ -289,10 +310,10 @@ function LyricStage({ trackId }: { trackId: string }) {
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="outline" size="sm" className={`bg-[#101010] text-white hover:bg-[#1c1c1c] ${synced ? "border-[#3a3a3a]" : "border-white/70"}`} onClick={() => setSynced(false)}>Reading</Button>
         <Button variant="outline" size="sm" className={`bg-[#101010] text-white hover:bg-[#1c1c1c] ${synced ? "border-white/70" : "border-[#3a3a3a]"}`} onClick={() => setSynced(true)}>Synced</Button>
-        {track && track.lyricAlts.length > 0 ? (
+        {song && song.lyricAlts.length > 0 ? (
           <select className="h-10 cursor-pointer rounded-md border border-[#3a3a3a] bg-[#101010] px-2 text-sm text-white" value={version} aria-label="Lyrics version" onChange={(event) => showVersion(event.target.value)}>
             <option value="main">Main lyrics</option>
-            {track.lyricAlts.map((item) => (
+            {song.lyricAlts.map((item) => (
               <option key={item.label} value={item.label}>{item.label}</option>
             ))}
           </select>

@@ -31,6 +31,10 @@ export function listTracks() {
   return call<Track[]>("list_tracks")
 }
 
+export function getTrack(id: string) {
+  return call<Track>("get_track", { id })
+}
+
 export function listPlaylists() {
   return call<Playlist[]>("list_playlists")
 }

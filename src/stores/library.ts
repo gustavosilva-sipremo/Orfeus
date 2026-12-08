@@ -146,6 +146,11 @@ export const useLibrary = create<LibraryState>((set, get) => ({
                 lyricAlts: input.lyricAlts ?? track.lyricAlts,
                 gain: input.gain ?? track.gain,
                 coverPath: input.clearCover ? null : (input.coverSource ?? track.coverPath),
+                hasLyrics: Boolean(
+                  input.lyrics.trim()
+                  || (input.syncedLyrics ?? track.syncedLyrics).trim()
+                  || (input.lyricAlts ?? track.lyricAlts).length,
+                ),
               }
             : track,
         ),

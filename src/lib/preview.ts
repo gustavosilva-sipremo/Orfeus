@@ -18,6 +18,7 @@ export const previewTracks: Track[] = [
     addedAt: 1,
     shelfId: "preview-shelf",
     sizeBytes: 18_400_000,
+    hasLyrics: true,
   },
   {
     id: "preview-2",
@@ -36,6 +37,7 @@ export const previewTracks: Track[] = [
     addedAt: 2,
     shelfId: "preview-shelf",
     sizeBytes: 6_200_000,
+    hasLyrics: true,
   },
   {
     id: "preview-3",
@@ -54,6 +56,7 @@ export const previewTracks: Track[] = [
     addedAt: 3,
     shelfId: "preview-shelf",
     sizeBytes: 42_000_000,
+    hasLyrics: false,
   },
 ]
 

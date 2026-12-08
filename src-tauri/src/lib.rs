@@ -1,4 +1,5 @@
 mod audio;
+mod covers;
 mod db;
 mod disc;
 mod export;
@@ -80,6 +81,7 @@ pub fn run() {
         .setup(|app| setup_app(app).map_err(|err| std::io::Error::other(err).into()))
         .invoke_handler(tauri::generate_handler![
             library::list_tracks,
+            library::get_track,
             library::import_paths,
             library::import_folder,
             library::list_watched,
@@ -88,11 +90,11 @@ pub fn run() {
             library::set_watch_recursive,
             library::update_track,
             library::reorder_tracks,
-            library::read_image,
-            library::list_covers,
+            covers::read_image,
+            covers::list_covers,
             library::delete_cover,
-            library::stage_cover,
-            library::keep_image,
+            covers::stage_cover,
+            covers::keep_image,
             library::delete_track,
             library::list_trash,
             library::restore_track,

@@ -80,7 +80,18 @@ export function EditorSheet() {
     setHits([])
     setLookups([])
     setLocalError(null)
-  }, [editingId, track])
+    if (!api.desktop() || !editingId) return
+    let alive = true
+    void api.getTrack(editingId).then((full) => {
+      if (!alive || loadedId.current !== editingId) return
+      setLyrics(full.lyrics)
+      setSyncedLyrics(full.syncedLyrics)
+      setLyricAlts(full.lyricAlts)
+    }).catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [editingId, track?.id])
 
   const preview = clearCover ? null : coverSource ?? track?.coverPath ?? null
 
