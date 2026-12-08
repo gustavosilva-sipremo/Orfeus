@@ -2,7 +2,7 @@
 
 Orfeus is a desktop music player for the files you already have. It stays on your computer: the library, covers, lyrics, and listening history live in a local database, and playback goes through the system audio device.
 
-Version **1.8.0**. The interface is in English.
+Version **1.8.1**. The interface is in English.
 
 ## What it does
 
@@ -13,13 +13,13 @@ Version **1.8.0**. The interface is in English.
 - Build playlists, pin a favorite to the top of the sidebar, and set playback to stop, repeat the track, or repeat the playlist.
 - Extract several library tracks as one zip, or extract a playlist as `01.Track name.mp3` into a folder you choose. The folder is remembered. Extraction starts when you press Extract.
 - Import a playlist from an `.orfeus` package.
-- **Downloads** (menu item): paste a **YouTube** or **Spotify** link only. Save audio as a 320 kbps MP3. For YouTube you can keep the video and choose resolution. For Spotify, tracks, playlists, and albums are supported; playlists/albums also create a matching playlist in Orfeus with the imported tracks. Artist/title metadata is written into the file tags.
+- **Downloads** (menu item): paste a **YouTube** or **Spotify** link only. Save audio as a 320 kbps MP3. For YouTube you can keep the video and choose resolution. For Spotify, tracks, playlists, and albums are supported; playlists/albums also create a matching playlist in Orfeus with the imported tracks. Artist/title metadata is written into the file tags. While a job runs you can pause/resume, cancel the queue, skip the current playlist/album item, and retry a skipped or failed item.
 - Match the app background to the cover of the track that is playing (toggle next to the list/cards layout controls). Dropping an image on the Covers page saves it without forcing a background change.
 - Open a stage with the cover, a spectrum, and timed lyrics by clicking the cover in the playback bar. The corner shows the playlist or the library the song came from.
 - Keep listening history by day, month, and year, with the time written on each bar.
 - Burn an audio CD for a CD player, a data CD, or a data DVD. An audio CD needs `ffmpeg`. On Linux it also needs `cdrskin`. On Windows the audio CD is written by Windows itself. A data CD or DVD needs `xorriso`. A blank disc is written as it is. A disc that already has data is erased only when the drive can do that, and the message names the real failure.
 - Read an audio CD or the music files on a data CD or DVD into the library and open a playlist for that disc. On Linux an audio CD needs `cdparanoia`. On Windows the audio CD is read directly. A data disc is opened with `udisksctl` on Linux when it is not already mounted. `ffmpeg` stores the ripped tracks as FLAC when it is available.
-- Move a library track to Trash, then restore it or delete the file after confirmation.
+- Select one or many library tracks and move them to Trash. In Trash, restore or permanently delete selected tracks, restore everything, or empty the Trash after confirmation.
 
 ## Usage, copyright, and responsibility
 
@@ -137,7 +137,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 The script installs the npm packages and builds the setup wizard:
 
 ```text
-src-tauri\target\release\bundle\nsis\Orfeus_1.8.0_x64-setup.exe
+src-tauri\target\release\bundle\nsis\Orfeus_1.8.1_x64-setup.exe
 ```
 
 The file name follows `version` in `src-tauri/tauri.conf.json`. If Orfeus is already installed, the wizard finds that install (the app id is `app.orfeus.desktop`) and replaces it with this version. Library files stay in the app data folder. The wizard asks you to accept the terms, then whether to install for you or for everyone, then checks this PC. It installs Python, FFmpeg, and xorriso only when they are missing, and adds them to the user PATH. WebView2 is downloaded when Windows does not already have it. The setup is unsigned: if SmartScreen appears, choose More info, then Run anyway. The setup icon and the uninstall icon are the Orfeus icon.

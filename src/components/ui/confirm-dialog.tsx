@@ -7,6 +7,8 @@ export function ConfirmDialog({
   body,
   confirm = "Delete",
   busy = false,
+  busyLabel = "Working…",
+  danger = true,
   onOpenChange,
   onConfirm,
 }: {
@@ -15,6 +17,8 @@ export function ConfirmDialog({
   body: string
   confirm?: string
   busy?: boolean
+  busyLabel?: string
+  danger?: boolean
   onOpenChange: (open: boolean) => void
   onConfirm: () => void
 }) {
@@ -27,7 +31,9 @@ export function ConfirmDialog({
         <p className="text-sm text-muted-foreground">{body}</p>
         <div className="mt-4 flex justify-end gap-2">
           <Button variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button variant="pigment" disabled={busy} onClick={onConfirm}>{busy ? "Deleting…" : confirm}</Button>
+          <Button variant={danger ? "pigment" : "default"} disabled={busy} onClick={onConfirm}>
+            {busy ? busyLabel : confirm}
+          </Button>
         </div>
       </DialogContent>
     </Dialog>

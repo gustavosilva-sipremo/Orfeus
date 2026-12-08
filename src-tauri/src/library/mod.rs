@@ -295,6 +295,16 @@ pub fn delete_track(state: State<AppState>, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn delete_tracks(state: State<AppState>, ids: Vec<String>) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|err| err.to_string())?;
+    let tx = conn.unchecked_transaction().map_err(|err| err.to_string())?;
+    for id in &ids {
+        trash_track(&tx, id)?;
+    }
+    tx.commit().map_err(|err| err.to_string())
+}
+
+#[tauri::command]
 pub fn list_trash(state: State<AppState>) -> Result<Vec<TrackDto>, String> {
     let conn = state.db.lock().map_err(|err| err.to_string())?;
     refresh_missing(&conn)?;
@@ -308,12 +318,38 @@ pub fn restore_track(state: State<AppState>, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn restore_tracks(state: State<AppState>, ids: Vec<String>) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|err| err.to_string())?;
+    let tx = conn.unchecked_transaction().map_err(|err| err.to_string())?;
+    for id in &ids {
+        restore_trashed(&tx, id)?;
+    }
+    tx.commit().map_err(|err| err.to_string())
+}
+
+#[tauri::command]
 pub fn purge_track(state: State<AppState>, id: String) -> Result<(), String> {
     let playing = state.audio.current_track_id();
     let conn = state.db.lock().map_err(|err| err.to_string())?;
     purge_trashed(&conn, &state.data_dir, &id)?;
     drop(conn);
     if playing == id {
+        let _ = state.audio.stop();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn purge_tracks(state: State<AppState>, ids: Vec<String>) -> Result<(), String> {
+    let playing = state.audio.current_track_id();
+    let conn = state.db.lock().map_err(|err| err.to_string())?;
+    let tx = conn.unchecked_transaction().map_err(|err| err.to_string())?;
+    for id in &ids {
+        purge_trashed(&tx, &state.data_dir, id)?;
+    }
+    tx.commit().map_err(|err| err.to_string())?;
+    drop(conn);
+    if ids.iter().any(|id| playing == *id) {
         let _ = state.audio.stop();
     }
     Ok(())

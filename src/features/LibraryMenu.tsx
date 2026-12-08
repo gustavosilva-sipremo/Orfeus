@@ -1,5 +1,5 @@
 import { open } from "@tauri-apps/plugin-dialog"
-import { Check, Disc, Download, FolderOpen, FolderSync, Keyboard, ListPlus, Menu, Upload, X } from "lucide-react"
+import { Check, Disc, Download, FolderOpen, FolderSync, Keyboard, ListPlus, Menu, Trash2, Upload, X } from "lucide-react"
 import { lazy, memo, Suspense, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -38,7 +38,13 @@ function showError(error: unknown) {
   useLibrary.setState({ error: message(error) })
 }
 
-export const LibraryMenu = memo(function LibraryMenu({ onAddToPlaylist }: { onAddToPlaylist: (ids: string[]) => void }) {
+export const LibraryMenu = memo(function LibraryMenu({
+  onAddToPlaylist,
+  onMoveToTrash,
+}: {
+  onAddToPlaylist: (ids: string[]) => void
+  onMoveToTrash: (ids: string[]) => void
+}) {
   const selected = useSelection()
   const exportDir = useExportDir()
   const importPaths = useLibrary((state) => state.importPaths)
@@ -197,6 +203,10 @@ export const LibraryMenu = memo(function LibraryMenu({ onAddToPlaylist }: { onAd
           <DropdownMenuItem disabled={!selected.length} onSelect={() => onAddToPlaylist(selected)}>
             <ListPlus className="size-4" />
             Add to playlist
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={!selected.length} onSelect={() => onMoveToTrash(selected)}>
+            <Trash2 className="size-4" />
+            Move to Trash
           </DropdownMenuItem>
           <DropdownMenuItem disabled={!selected.length} onSelect={() => setExtractIds(selected)}>
             <Download className="size-4" />

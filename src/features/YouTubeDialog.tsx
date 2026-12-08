@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event"
 import { open as chooseDirectory } from "@tauri-apps/plugin-dialog"
-import { Search, X } from "lucide-react"
+import { Pause, Play, RotateCcw, Search, SkipForward, Square, X } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { CubeLoader } from "@/components/kit/CubeLoader"
 import { Button } from "@/components/ui/button"
@@ -20,6 +20,7 @@ const videoKey = "orfeus-youtube-video-dir"
 const thumbKey = "orfeus-youtube-thumbs"
 
 type QueueRow = YoutubeEntry & { included: boolean; status: string }
+type DownloadControl = "none" | "skip" | "pause" | "cancel"
 
 export function YouTubeDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const [url, setUrl] = useState("")
@@ -33,14 +34,14 @@ export function YouTubeDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   const [progress, setProgress] = useState<YoutubeProgress | null>(null)
   const progressRef = useRef<YoutubeProgress | null>(null)
   const [busy, setBusy] = useState<"lookup" | "download" | null>(null)
+  const [paused, setPaused] = useState(false)
   const [error, setError] = useState("")
   const [rows, setRows] = useState<QueueRow[]>([])
-  const includedRef = useRef<Set<number>>(new Set())
   const activeRef = useRef<number | null>(null)
-
-  useEffect(() => {
-    includedRef.current = new Set(rows.filter((row) => row.included).map((row) => row.index))
-  }, [rows])
+  const controlRef = useRef<DownloadControl>("none")
+  const resumeRef = useRef<(() => void) | null>(null)
+  const retryQueueRef = useRef<number[]>([])
+  const completedRef = useRef<Set<number>>(new Set())
 
   useEffect(() => {
     if (!open || !api.desktop()) return
@@ -71,7 +72,13 @@ export function YouTubeDialog({ open, onOpenChange }: { open: boolean; onOpenCha
       const active = activeRef.current
       if (active != null) {
         const label = next.phase === "download" ? `Downloading ${Math.round(next.percent)}%` : next.label
-        setRows((current) => current.map((row) => (row.index === active ? { ...row, status: label } : row)))
+        setRows((current) => {
+          const index = current.findIndex((row) => row.index === active)
+          if (index < 0 || current[index].status === label) return current
+          const nextRows = current.slice()
+          nextRows[index] = { ...current[index], status: label }
+          return nextRows
+        })
       }
     })
       .then((stop) => {
@@ -128,6 +135,81 @@ export function YouTubeDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     setRows((current) => current.map((row) => (row.index === index ? { ...row, status } : row)))
   }
 
+  function markRemaining(fromIndex: number, status: string) {
+    setRows((current) =>
+      current.map((row) => (row.index >= fromIndex && (row.status === "Queued" || row.status === "Paused" || row.status === "Downloading") ? { ...row, status } : row)),
+    )
+  }
+
+  function rowStatus(row: QueueRow) {
+    return row.included ? row.status : "Skipped"
+  }
+
+  function canRetry(row: QueueRow) {
+    const status = rowStatus(row)
+    return status === "Skipped" || status === "Failed" || status === "Cancelled"
+  }
+
+  function retryRow(index: number) {
+    setRows((current) => current.map((row) => (row.index === index ? { ...row, included: true, status: "Queued" } : row)))
+    completedRef.current.delete(index)
+    if (busy === "download" && !retryQueueRef.current.includes(index) && activeRef.current !== index) {
+      retryQueueRef.current.push(index)
+    }
+  }
+
+  function waitForResume() {
+    return new Promise<void>((resolve) => {
+      resumeRef.current = resolve
+    })
+  }
+
+  function clearResumeWait() {
+    const resume = resumeRef.current
+    resumeRef.current = null
+    resume?.()
+  }
+
+  function currentControl(): DownloadControl {
+    return controlRef.current
+  }
+
+  function setControl(next: DownloadControl) {
+    controlRef.current = next
+  }
+
+  async function requestSkip() {
+    if (busy !== "download" || paused) return
+    setControl("skip")
+    if (activeRef.current != null) await api.youtubeSkip()
+  }
+
+  async function requestPause() {
+    if (busy !== "download" || paused) return
+    setControl("pause")
+    setPaused(true)
+    setProgress({ phase: "prepare", percent: 0, label: "Paused" })
+    if (activeRef.current != null) await api.youtubePauseDownload()
+  }
+
+  function requestResume() {
+    if (busy !== "download" || !paused) return
+    if (currentControl() === "cancel") return
+    setControl("none")
+    setPaused(false)
+    setProgress({ phase: "prepare", percent: 0, label: "Resuming" })
+    clearResumeWait()
+  }
+
+  async function requestCancel() {
+    if (busy !== "download") return
+    setControl("cancel")
+    setPaused(false)
+    setProgress({ phase: "prepare", percent: 0, label: "Cancelling" })
+    clearResumeWait()
+    if (activeRef.current != null) await api.youtubeCancel()
+  }
+
   async function saveOne(target: string, title: string, chosenResolution: number | null) {
     const saved = await api.youtubeDownload({
       url: target,
@@ -156,9 +238,14 @@ export function YouTubeDialog({ open, onOpenChange }: { open: boolean; onOpenCha
       return
     }
     setError("")
+    setControl("none")
+    setPaused(false)
     setBusy("download")
+    retryQueueRef.current = []
+    completedRef.current = new Set()
     const savedItems: { title: string; audioPath: string }[] = []
     try {
+      await api.youtubeClearDownloadSignal()
       setProgress({ phase: "prepare", percent: 0, label: "Looking up the link" })
       let activeDetails = details
       let activeRows = rows
@@ -185,29 +272,99 @@ export function YouTubeDialog({ open, onOpenChange }: { open: boolean; onOpenCha
       const queue = playlist
         ? activeRows
         : [{ index: 0, title: activeDetails.title ?? "Track", author: "", url: activeUrl, length: 0, included: true, status: "Queued" }]
+      const byIndex = new Map(queue.map((row) => [row.index, row]))
+      let cancelled = false
+
+      async function processRow(row: QueueRow) {
+        if (completedRef.current.has(row.index)) return
+        while (currentControl() === "pause") {
+          markRow(row.index, "Paused")
+          setProgress({ phase: "prepare", percent: 0, label: "Paused" })
+          await waitForResume()
+        }
+        if (currentControl() === "cancel") {
+          cancelled = true
+          markRow(row.index, "Cancelled")
+          return
+        }
+        let finished = false
+        while (!finished) {
+          activeRef.current = row.index
+          markRow(row.index, "Downloading")
+          try {
+            const saved = await saveOne(row.url, row.title, chosenResolution)
+            savedItems.push(saved)
+            markRow(row.index, "Done")
+            completedRef.current.add(row.index)
+            finished = true
+          } catch (reason) {
+            const text = message(reason)
+            if (text === "Skipped.") {
+              markRow(row.index, "Skipped")
+              if (currentControl() === "skip") setControl("none")
+              finished = true
+              continue
+            }
+            if (text === "Paused.") {
+              markRow(row.index, "Paused")
+              setControl("pause")
+              setPaused(true)
+              setProgress({ phase: "prepare", percent: 0, label: "Paused" })
+              await waitForResume()
+              if (currentControl() === "cancel") {
+                markRow(row.index, "Cancelled")
+                cancelled = true
+                finished = true
+              }
+              continue
+            }
+            if (text === "Cancelled.") {
+              markRow(row.index, "Cancelled")
+              cancelled = true
+              finished = true
+              continue
+            }
+            markRow(row.index, "Failed")
+            setError(text)
+            finished = true
+          } finally {
+            activeRef.current = null
+          }
+        }
+      }
+
+      async function drainRetries() {
+        while (!cancelled) {
+          const index = retryQueueRef.current.shift()
+          if (index == null) return
+          const row = byIndex.get(index)
+          if (!row || completedRef.current.has(index)) continue
+          await processRow(row)
+        }
+      }
+
       for (const row of queue) {
+        if (cancelled || currentControl() === "cancel") {
+          cancelled = true
+          if (playlist && !completedRef.current.has(row.index)) {
+            markRow(row.index, included.has(row.index) ? "Cancelled" : "Skipped")
+          }
+          continue
+        }
+        if (playlist && row.status === "Done") {
+          completedRef.current.add(row.index)
+          continue
+        }
         if (playlist && !included.has(row.index)) {
           markRow(row.index, "Skipped")
           continue
         }
-        activeRef.current = row.index
-        markRow(row.index, "Downloading")
-        try {
-          const saved = await saveOne(row.url, row.title, chosenResolution)
-          savedItems.push(saved)
-          markRow(row.index, "Done")
-        } catch (reason) {
-          const text = message(reason)
-          if (text === "Skipped.") {
-            markRow(row.index, "Skipped")
-            continue
-          }
-          markRow(row.index, "Failed")
-          setError(text)
-        } finally {
-          activeRef.current = null
-        }
+        await processRow(row)
+        if (cancelled && playlist) markRemaining(row.index + 1, "Cancelled")
+        if (cancelled) break
+        await drainRetries()
       }
+      if (!cancelled) await drainRetries()
       if (savedItems.length) {
         await useLibrary.getState().refresh()
         let notice =
@@ -227,18 +384,26 @@ export function YouTubeDialog({ open, onOpenChange }: { open: boolean; onOpenCha
                 ? `Playlist “${created.name}” created with 1 track.`
                 : `Playlist “${created.name}” created with ${trackIds.length} tracks.`
           }
+        } else if (cancelled) {
+          notice =
+            savedItems.length === 1
+              ? `${savedItems[0].title} was saved before cancel.`
+              : `${savedItems.length} tracks were saved before cancel.`
         }
         useLibrary.setState({ notice })
       }
       progressRef.current = null
       setProgress(null)
-      if (!playlist && savedItems.length) onOpenChange(false)
+      if (!playlist && savedItems.length && !cancelled) onOpenChange(false)
     } catch (reason) {
       setError(message(reason))
       progressRef.current = null
       setProgress(null)
     } finally {
       activeRef.current = null
+      setControl("none")
+      setPaused(false)
+      clearResumeWait()
       setBusy(null)
     }
   }
@@ -312,8 +477,14 @@ export function YouTubeDialog({ open, onOpenChange }: { open: boolean; onOpenCha
                     />
                     All
                   </label>
-                  <Button variant="ghost" size="sm" disabled={!running} onClick={() => void api.youtubeSkip()}>
-                    Skip current
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy !== "download" || paused}
+                    onClick={() => void requestSkip()}
+                  >
+                    <SkipForward className="size-4" />
+                    Skip
                   </Button>
                 </div>
                 <table className="w-full text-left text-sm">
@@ -340,7 +511,21 @@ export function YouTubeDialog({ open, onOpenChange }: { open: boolean; onOpenCha
                         </td>
                         <td className="max-w-56 truncate px-3 py-2">{row.title}</td>
                         <td className="px-3 py-2 tabular-nums text-muted-foreground">{row.length > 0 ? formatClock(row.length) : "—"}</td>
-                        <td className="px-3 py-2 text-muted-foreground">{row.included ? row.status : "Skipped"}</td>
+                        <td className="px-3 py-2 text-muted-foreground">
+                          <span className="inline-flex items-center gap-2">
+                            <span>{rowStatus(row)}</span>
+                            {canRetry(row) ? (
+                              <button
+                                type="button"
+                                className="inline-flex cursor-pointer items-center gap-1 text-foreground hover:underline"
+                                onClick={() => retryRow(row.index)}
+                              >
+                                <RotateCcw className="size-3.5" />
+                                Retry
+                              </button>
+                            ) : null}
+                          </span>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -415,19 +600,44 @@ export function YouTubeDialog({ open, onOpenChange }: { open: boolean; onOpenCha
                   <div className="h-full bg-white transition-[width] duration-150" style={{ width: `${percent}%` }} />
                 </div>
                 <p className="text-sm text-foreground">
-                  {progress.label}
-                  {progress.phase === "download" ? ` · ${Math.round(percent)}%` : ""}
+                  {paused ? "Paused" : progress.label}
+                  {!paused && progress.phase === "download" ? ` · ${Math.round(percent)}%` : ""}
                 </p>
               </div>
             ) : null}
             {error ? <p className="text-sm text-pigment">{error}</p> : null}
-            <Button
-              disabled={running || !url.trim() || !audioDir || (sameVideo && keep && resolution == null) || (sameVideo && playlist && !rows.some((row) => row.included))}
-              onClick={() => void download()}
-            >
-              {busy === "download" ? <CubeLoader size={22} label="Downloading" /> : null}
-              {busy === "download" ? "Working…" : "Download"}
-            </Button>
+            {busy === "download" ? (
+              <div className="flex flex-wrap gap-2">
+                {paused ? (
+                  <Button variant="outline" onClick={requestResume}>
+                    <Play className="size-4" />
+                    Resume
+                  </Button>
+                ) : (
+                  <Button variant="outline" onClick={() => void requestPause()}>
+                    <Pause className="size-4" />
+                    Pause
+                  </Button>
+                )}
+                {playlist ? (
+                  <Button variant="outline" disabled={paused} onClick={() => void requestSkip()}>
+                    <SkipForward className="size-4" />
+                    Skip
+                  </Button>
+                ) : null}
+                <Button variant="pigment" onClick={() => void requestCancel()}>
+                  <Square className="size-4" />
+                  Cancel
+                </Button>
+              </div>
+            ) : (
+              <Button
+                disabled={running || !url.trim() || !audioDir || (sameVideo && keep && resolution == null) || (sameVideo && playlist && !rows.some((row) => row.included))}
+                onClick={() => void download()}
+              >
+                Download
+              </Button>
+            )}
           </div>
         </DialogContent>
       </Dialog>

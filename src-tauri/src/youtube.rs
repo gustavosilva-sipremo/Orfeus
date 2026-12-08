@@ -2,7 +2,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension};
@@ -13,7 +13,13 @@ use crate::export;
 use crate::AppState;
 
 static DOWNLOAD_BUSY: AtomicBool = AtomicBool::new(false);
-static DOWNLOAD_CANCEL: AtomicBool = AtomicBool::new(false);
+/// 0 = none, 1 = skip current, 2 = pause, 3 = cancel all
+static DOWNLOAD_SIGNAL: AtomicU8 = AtomicU8::new(0);
+
+const SIGNAL_NONE: u8 = 0;
+const SIGNAL_SKIP: u8 = 1;
+const SIGNAL_PAUSE: u8 = 2;
+const SIGNAL_CANCEL: u8 = 3;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -181,9 +187,48 @@ pub async fn youtube_download(
     outcome?
 }
 
+fn request_download_signal(next: u8) {
+    let mut current = DOWNLOAD_SIGNAL.load(Ordering::SeqCst);
+    while next > current {
+        match DOWNLOAD_SIGNAL.compare_exchange(
+            current,
+            next,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        ) {
+            Ok(_) => return,
+            Err(actual) => current = actual,
+        }
+    }
+}
+
+fn signal_message(signal: u8) -> Option<&'static str> {
+    match signal {
+        SIGNAL_SKIP => Some("Skipped."),
+        SIGNAL_PAUSE => Some("Paused."),
+        SIGNAL_CANCEL => Some("Cancelled."),
+        _ => None,
+    }
+}
+
+#[tauri::command]
+pub fn youtube_clear_download_signal() {
+    DOWNLOAD_SIGNAL.store(SIGNAL_NONE, Ordering::SeqCst);
+}
+
 #[tauri::command]
 pub fn youtube_skip() {
-    DOWNLOAD_CANCEL.store(true, Ordering::SeqCst);
+    request_download_signal(SIGNAL_SKIP);
+}
+
+#[tauri::command]
+pub fn youtube_pause_download() {
+    request_download_signal(SIGNAL_PAUSE);
+}
+
+#[tauri::command]
+pub fn youtube_cancel() {
+    request_download_signal(SIGNAL_CANCEL);
 }
 
 #[tauri::command]
@@ -481,8 +526,8 @@ fn run_script(
     args: &[String],
     on_event: &mut dyn FnMut(ScriptEvent),
 ) -> Result<(), String> {
-    if DOWNLOAD_CANCEL.swap(false, Ordering::SeqCst) {
-        return Err("Skipped.".into());
+    if let Some(message) = signal_message(DOWNLOAD_SIGNAL.swap(SIGNAL_NONE, Ordering::SeqCst)) {
+        return Err(message.into());
     }
     let mut child = python_command(&runtime.command)
         .arg(&runtime.script)
@@ -497,7 +542,7 @@ fn run_script(
     let watch_flag = stop_watch.clone();
     let watcher = std::thread::spawn(move || {
         while !watch_flag.load(Ordering::SeqCst) {
-            if DOWNLOAD_CANCEL.load(Ordering::SeqCst) {
+            if DOWNLOAD_SIGNAL.load(Ordering::SeqCst) != SIGNAL_NONE {
                 stop_process(pid);
                 break;
             }
@@ -540,9 +585,8 @@ fn run_script(
     let status = child.wait().map_err(|err| err.to_string())?;
     stop_watch.store(true, Ordering::SeqCst);
     let _ = watcher.join();
-    let skipped = DOWNLOAD_CANCEL.swap(false, Ordering::SeqCst);
-    if skipped {
-        return Err("Skipped.".into());
+    if let Some(message) = signal_message(DOWNLOAD_SIGNAL.swap(SIGNAL_NONE, Ordering::SeqCst)) {
+        return Err(message.into());
     }
     if !status.success() {
         return Err(script_error.unwrap_or_else(|| {

@@ -27,7 +27,7 @@ export function LibraryView() {
   const ready = useLibrary((state) => state.ready)
   useSectionReady(ready)
   const playlists = useLibrary((state) => state.playlists)
-  const deleteTrack = useLibrary((state) => state.deleteTrack)
+  const deleteTracks = useLibrary((state) => state.deleteTracks)
   const addToPlaylist = useLibrary((state) => state.addToPlaylist)
   const setEditingId = useLibrary((state) => state.setEditingId)
   const playTracks = usePlayer((state) => state.playTracks)
@@ -35,7 +35,7 @@ export function LibraryView() {
   const selected = useSelection()
   const [addIds, setAddIds] = useState<string[]>([])
   const [volumeTrack, setVolumeTrack] = useState<Track | null>(null)
-  const [trashTrack, setTrashTrack] = useState<Track | null>(null)
+  const [trashIds, setTrashIds] = useState<string[]>([])
   useEffect(() => {
     setSelection([])
   }, [shelfId])
@@ -77,7 +77,7 @@ export function LibraryView() {
           <p className="text-base text-muted-foreground">{ready ? `${tracks.length} tracks · ${tally(tracks)}` : "Opening the library…"}</p>
         </div>
         <ListingToolsButton listingKey="library" />
-        <LibraryMenu onAddToPlaylist={setAddIds} />
+        <LibraryMenu onAddToPlaylist={setAddIds} onMoveToTrash={setTrashIds} />
       </header>
       {!ready ? null : tracks.length === 0 ? (
         <EmptyLibrary filtered={false} onFiles={() => requestFileImport()} onFolder={() => requestFolderImport()} />
@@ -92,8 +92,8 @@ export function LibraryView() {
             { label: "Edit", icon: <Pencil className="size-4" />, onSelect: () => setEditingId(track.id) },
             { label: "Track volume", icon: <SlidersHorizontal className="size-4" />, onSelect: () => setVolumeTrack(track) },
             { label: "Add to playlist", icon: <ListPlus className="size-4" />, onSelect: () => setAddIds(queueFor(track.id)) },
-            { label: "Export", icon: <Download className="size-4" />, onSelect: () => requestExport([track.id]) },
-            { label: "Move to Trash", icon: <Trash2 className="size-4" />, onSelect: () => setTrashTrack(track) },
+            { label: "Export", icon: <Download className="size-4" />, onSelect: () => requestExport(queueFor(track.id)) },
+            { label: "Move to Trash", icon: <Trash2 className="size-4" />, onSelect: () => setTrashIds(queueFor(track.id)) },
           ]}
           actions={(track) => (
             <>
@@ -105,7 +105,14 @@ export function LibraryView() {
                 onChange={() => toggle(track.id)}
                 aria-label={`Select ${track.title}`}
               />
-              <TrackMenu track={track} onEdit={() => setEditingId(track.id)} onAdd={() => setAddIds(queueFor(track.id))} onVolume={() => setVolumeTrack(track)} onExport={() => requestExport([track.id])} onDelete={() => setTrashTrack(track)} />
+              <TrackMenu
+                track={track}
+                onEdit={() => setEditingId(track.id)}
+                onAdd={() => setAddIds(queueFor(track.id))}
+                onVolume={() => setVolumeTrack(track)}
+                onExport={() => requestExport(queueFor(track.id))}
+                onDelete={() => setTrashIds(queueFor(track.id))}
+              />
             </>
           )}
           empty={<EmptyLibrary filtered onFiles={() => requestFileImport()} onFolder={() => requestFolderImport()} />}
@@ -162,16 +169,24 @@ export function LibraryView() {
         </DialogContent>
       </Dialog>
       <ConfirmDialog
-        open={trashTrack != null}
-        title={`Move ${trashTrack?.title ?? "this track"} to Trash?`}
-        body="You can restore it later. The file stays on disk until you delete it from Trash."
+        open={trashIds.length > 0}
+        title={
+          trashIds.length > 1
+            ? `Move ${trashIds.length} tracks to Trash?`
+            : `Move ${tracks.find((track) => track.id === trashIds[0])?.title ?? "this track"} to Trash?`
+        }
+        body="You can restore them later. The files stay on disk until you delete them from Trash."
         confirm="Move to Trash"
-        onOpenChange={(open) => { if (!open) setTrashTrack(null) }}
+        onOpenChange={(open) => {
+          if (!open) setTrashIds([])
+        }}
         onConfirm={() => {
-          if (!trashTrack) return
-          const id = trashTrack.id
-          setTrashTrack(null)
-          void deleteTrack(id).catch(showError)
+          const ids = trashIds
+          if (!ids.length) return
+          setTrashIds([])
+          void deleteTracks(ids)
+            .then(() => setSelection([]))
+            .catch(showError)
         }}
       />
     </section>

@@ -39,8 +39,11 @@ type LibraryState = {
   importPaths: (paths: string[], recursive?: boolean, watch?: boolean) => Promise<void>
   updateTrack: (input: Parameters<typeof api.updateTrack>[0]) => Promise<void>
   deleteTrack: (id: string) => Promise<void>
+  deleteTracks: (ids: string[]) => Promise<void>
   restoreTrack: (id: string) => Promise<void>
+  restoreTracks: (ids: string[]) => Promise<void>
   purgeTrack: (id: string) => Promise<void>
+  purgeTracks: (ids: string[]) => Promise<void>
   reorderTracks: (ids: string[]) => Promise<void>
   createShelf: (name: string) => Promise<void>
   setShelfKind: (id: string, kind: Shelf["kind"]) => Promise<void>
@@ -165,41 +168,63 @@ export const useLibrary = create<LibraryState>((set, get) => ({
     if (usePlayer.getState().trackId === track.id) void api.setTrackGain(track.gain)
   },
   deleteTrack: async (id) => {
+    await get().deleteTracks([id])
+  },
+  deleteTracks: async (ids) => {
+    const unique = [...new Set(ids.filter(Boolean))]
+    if (!unique.length) return
+    const idSet = new Set(unique)
     if (!api.desktop()) {
-      const track = get().tracks.find((item) => item.id === id)
+      const moving = get().tracks.filter((item) => idSet.has(item.id))
       set({
-        tracks: get().tracks.filter((item) => item.id !== id),
-        trash: track ? [track, ...get().trash.filter((item) => item.id !== id)] : get().trash,
-        notice: "Moved to Trash.",
+        tracks: get().tracks.filter((item) => !idSet.has(item.id)),
+        trash: [...moving, ...get().trash.filter((item) => !idSet.has(item.id))],
+        notice: unique.length === 1 ? "Moved to Trash." : `${unique.length} tracks moved to Trash.`,
       })
       return
     }
-    await api.deleteTrack(id)
+    await api.deleteTracks(unique)
     await get().refresh()
-    set({ notice: "Moved to Trash." })
+    set({ notice: unique.length === 1 ? "Moved to Trash." : `${unique.length} tracks moved to Trash.` })
   },
   restoreTrack: async (id) => {
+    await get().restoreTracks([id])
+  },
+  restoreTracks: async (ids) => {
+    const unique = [...new Set(ids.filter(Boolean))]
+    if (!unique.length) return
+    const idSet = new Set(unique)
     if (!api.desktop()) {
-      const track = get().trash.find((item) => item.id === id)
+      const restoring = get().trash.filter((item) => idSet.has(item.id))
       set({
-        trash: get().trash.filter((item) => item.id !== id),
-        tracks: track ? [track, ...get().tracks.filter((item) => item.id !== id)] : get().tracks,
-        notice: "Restored to the library.",
+        trash: get().trash.filter((item) => !idSet.has(item.id)),
+        tracks: [...restoring, ...get().tracks.filter((item) => !idSet.has(item.id))],
+        notice: unique.length === 1 ? "Restored to the library." : `${unique.length} tracks restored.`,
       })
       return
     }
-    await api.restoreTrack(id)
+    await api.restoreTracks(unique)
     await get().refresh()
-    set({ notice: "Restored to the library." })
+    set({ notice: unique.length === 1 ? "Restored to the library." : `${unique.length} tracks restored.` })
   },
   purgeTrack: async (id) => {
+    await get().purgeTracks([id])
+  },
+  purgeTracks: async (ids) => {
+    const unique = [...new Set(ids.filter(Boolean))]
+    if (!unique.length) return
+    const idSet = new Set(unique)
     if (!api.desktop()) {
-      set({ trash: get().trash.filter((item) => item.id !== id) })
+      set({ trash: get().trash.filter((item) => !idSet.has(item.id)) })
       return
     }
-    await api.purgeTrack(id)
-    if (usePlayer.getState().trackId === id) await api.stop().catch(() => undefined)
+    await api.purgeTracks(unique)
+    const playing = usePlayer.getState().trackId
+    if (playing && idSet.has(playing)) await api.stop().catch(() => undefined)
     await get().refresh()
+    set({
+      notice: unique.length === 1 ? "Deleted permanently." : `${unique.length} tracks deleted permanently.`,
+    })
   },
   reorderTracks: async (ids) => {
     const current = get().tracks

@@ -94,6 +94,10 @@ export function deleteTrack(id: string) {
   return call<void>("delete_track", { id })
 }
 
+export function deleteTracks(ids: string[]) {
+  return call<void>("delete_tracks", { ids })
+}
+
 export function listTrash() {
   return call<Track[]>("list_trash")
 }
@@ -102,8 +106,16 @@ export function restoreTrack(id: string) {
   return call<void>("restore_track", { id })
 }
 
+export function restoreTracks(ids: string[]) {
+  return call<void>("restore_tracks", { ids })
+}
+
 export function purgeTrack(id: string) {
   return call<void>("purge_track", { id })
+}
+
+export function purgeTracks(ids: string[]) {
+  return call<void>("purge_tracks", { ids })
 }
 
 export function ensureFolder(path: string) {
@@ -253,8 +265,20 @@ export function youtubeProbe(url: string) {
   return call<YoutubeProbe>("youtube_probe", { url })
 }
 
+export function youtubeClearDownloadSignal() {
+  return call<void>("youtube_clear_download_signal")
+}
+
 export function youtubeSkip() {
   return call<void>("youtube_skip")
+}
+
+export function youtubePauseDownload() {
+  return call<void>("youtube_pause_download")
+}
+
+export function youtubeCancel() {
+  return call<void>("youtube_cancel")
 }
 
 export function youtubeDownload(request: {
