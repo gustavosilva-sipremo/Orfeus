@@ -205,6 +205,29 @@ def ffmpeg_error(proc, fallback):
     return lines[-1] if lines else fallback
 
 
+def fetch_thumbnail(video, folder):
+    url = (getattr(video, "thumbnail_url", None) or "").strip()
+    if not url:
+        video_id = (getattr(video, "video_id", None) or "").strip()
+        if video_id:
+            url = f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
+    if not url:
+        return None
+    dest = folder / "thumb"
+    try:
+        import urllib.request
+
+        request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(request, timeout=20) as response:
+            data = response.read()
+        if len(data) < 32:
+            return None
+        dest.write_bytes(data)
+    except Exception:
+        return None
+    return dest
+
+
 def encode_mp3(source, dest):
     emit({"event": "progress", "phase": "convert", "percent": 0, "label": "Converting to audio"})
     encoded = run_ffmpeg(
@@ -266,6 +289,7 @@ def download(args, on_progress):
     video = open_video(args.url, on_progress)
     title = safe_name(video.title or "track")
     author = video.author or ""
+    thumb = fetch_thumbnail(video, work) if args.cover == "yes" else None
     keep = args.keep == "yes"
     audio = best_audio(video)
     if audio is None:
@@ -315,6 +339,7 @@ def download(args, on_progress):
             "videoPath": str(kept) if kept is not None else None,
             "title": video.title or title,
             "author": author,
+            "thumbPath": str(thumb) if thumb is not None else "",
         }
     )
 
@@ -342,6 +367,7 @@ def main():
     save.add_argument("--work-dir", required=True)
     save.add_argument("--keep", choices=["yes", "no"], required=True)
     save.add_argument("--resolution", default="")
+    save.add_argument("--cover", choices=["yes", "no"], required=True)
     args = parser.parse_args()
     if args.cmd == "probe":
         probe(args.url.strip())

@@ -1,5 +1,5 @@
 import { open } from "@tauri-apps/plugin-dialog"
-import { Check, Disc, Download, FolderOpen, FolderSync, Keyboard, Menu, Upload, X, Youtube } from "lucide-react"
+import { Check, Disc, Download, FolderOpen, FolderSync, Keyboard, ListPlus, Menu, Upload, X, Youtube } from "lucide-react"
 import { lazy, memo, Suspense, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -38,7 +38,7 @@ function showError(error: unknown) {
   useLibrary.setState({ error: message(error) })
 }
 
-export const LibraryMenu = memo(function LibraryMenu() {
+export const LibraryMenu = memo(function LibraryMenu({ onAddToPlaylist }: { onAddToPlaylist: (ids: string[]) => void }) {
   const selected = useSelection()
   const exportDir = useExportDir()
   const importPaths = useLibrary((state) => state.importPaths)
@@ -193,6 +193,10 @@ export const LibraryMenu = memo(function LibraryMenu() {
           <DropdownMenuItem onSelect={() => void chooseExportDir().catch(showError)}>
             <FolderOpen className="size-4" />
             {exportDir || readExportDir() ? "Change export folder" : "Choose export folder"}
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={!selected.length} onSelect={() => onAddToPlaylist(selected)}>
+            <ListPlus className="size-4" />
+            Add to playlist
           </DropdownMenuItem>
           <DropdownMenuItem disabled={!selected.length} onSelect={() => setExtractIds(selected)}>
             <Download className="size-4" />

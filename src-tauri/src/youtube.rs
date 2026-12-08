@@ -76,6 +76,8 @@ pub struct YoutubeDownload {
     pub video_dir: String,
     pub keep_video: bool,
     pub resolution: Option<u32>,
+    #[serde(default)]
+    pub download_thumb: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -106,6 +108,8 @@ struct ScriptEvent {
     kind: String,
     #[serde(default)]
     entries: Vec<YoutubeEntry>,
+    #[serde(default)]
+    thumb_path: String,
 }
 
 #[tauri::command]
@@ -154,6 +158,7 @@ pub async fn youtube_download(
         return Err("A download is already running.".into());
     }
     let data_dir = state.data_dir.clone();
+    let download_thumb = request.download_thumb;
     let outcome = tauri::async_runtime::spawn_blocking(move || {
         download_blocking(
             app,
@@ -163,6 +168,7 @@ pub async fn youtube_download(
             &video_dir,
             request.keep_video,
             request.resolution,
+            download_thumb,
         )
     })
     .await
@@ -231,6 +237,7 @@ fn download_blocking(
     video_dir: &Path,
     keep_video: bool,
     resolution: Option<u32>,
+    download_thumb: bool,
 ) -> Result<YoutubeDone, String> {
     emit_progress(&app, "prepare", 0.0, "Preparing the downloader");
     let runtime = ensure_runtime(data_dir)?;
@@ -240,6 +247,7 @@ fn download_blocking(
     fs::create_dir_all(&work).map_err(|err| err.to_string())?;
     let mut done = None;
     let mut error = None;
+    let mut thumb = None;
     let args = vec![
         "download".into(),
         "--url".into(),
@@ -256,12 +264,17 @@ fn download_blocking(
         resolution
             .map(|height| height.to_string())
             .unwrap_or_default(),
+        "--cover".into(),
+        if download_thumb { "yes" } else { "no" }.into(),
     ];
     let run = run_script(&runtime, &args, &mut |event| {
         let kind = event.event.clone();
         match kind.as_str() {
             "progress" => emit_progress(&app, &event.phase, event.percent, &event.label),
             "done" => {
+                if !event.thumb_path.is_empty() {
+                    thumb = Some(event.thumb_path.clone());
+                }
                 done = Some(YoutubeDone {
                     audio_path: event.audio_path,
                     video_path: event.video_path.filter(|path| !path.is_empty()),
@@ -273,16 +286,22 @@ fn download_blocking(
             _ => {}
         }
     });
+    let outcome = (|| {
+        run?;
+        if let Some(message) = error {
+            return Err(message);
+        }
+        let saved = done.ok_or_else(|| "The audio file was not created.".to_string())?;
+        if !Path::new(&saved.audio_path).is_file() {
+            return Err("The audio file was not created.".into());
+        }
+        if let Some(path) = thumb.filter(|path| Path::new(path).is_file()) {
+            let _ = crate::tags::embed_cover(Path::new(&saved.audio_path), Path::new(&path));
+        }
+        Ok(saved)
+    })();
     let _ = fs::remove_dir_all(&work);
-    run?;
-    if let Some(message) = error {
-        return Err(message);
-    }
-    let saved = done.ok_or_else(|| "The audio file was not created.".to_string())?;
-    if !Path::new(&saved.audio_path).is_file() {
-        return Err("The audio file was not created.".into());
-    }
-    Ok(saved)
+    outcome
 }
 
 fn emit_progress(app: &AppHandle, phase: &str, percent: f32, label: &str) {

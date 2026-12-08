@@ -14,12 +14,14 @@ import { useLibrary } from "@/stores/library"
 
 const audioKey = "orfeus-youtube-audio-dir"
 const videoKey = "orfeus-youtube-video-dir"
+const thumbKey = "orfeus-youtube-thumbs"
 
 type QueueRow = YoutubeEntry & { included: boolean; status: string }
 
 export function YouTubeDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const [url, setUrl] = useState("")
   const [keep, setKeep] = useState(false)
+  const [thumbs, setThumbs] = useState(() => localStorage.getItem(thumbKey) !== "no")
   const [resolution, setResolution] = useState<number | null>(null)
   const [details, setDetails] = useState<YoutubeProbe | null>(null)
   const [probedUrl, setProbedUrl] = useState("")
@@ -116,6 +118,7 @@ export function YouTubeDialog({ open, onOpenChange }: { open: boolean; onOpenCha
       videoDir,
       keepVideo: keep,
       resolution: keep ? resolution : null,
+      downloadThumb: thumbs,
     })
     setProgress({ phase: "library", percent: 100, label: "Adding to the library" })
     await api.importPaths([saved.audioPath], false, false)
@@ -282,6 +285,20 @@ export function YouTubeDialog({ open, onOpenChange }: { open: boolean; onOpenCha
                 </table>
               </div>
             ) : null}
+            <label className="flex cursor-pointer items-center gap-3 text-base">
+              <input
+                type="checkbox"
+                className="size-5 cursor-pointer"
+                checked={thumbs}
+                disabled={running}
+                onChange={(event) => {
+                  const next = event.target.checked
+                  localStorage.setItem(thumbKey, next ? "yes" : "no")
+                  setThumbs(next)
+                }}
+              />
+              Save the thumbnail as the cover
+            </label>
             <label className="flex cursor-pointer items-center gap-3 text-base">
               <input
                 type="checkbox"

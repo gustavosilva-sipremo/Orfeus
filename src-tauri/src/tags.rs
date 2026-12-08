@@ -92,24 +92,48 @@ pub fn write_tags(
         tag.insert_text(ItemKey::Lyrics, stored);
     }
     if let Some(cover) = cover_path {
-        let mut file = File::open(cover).map_err(|err| err.to_string())?;
-        let mut picture = Picture::from_reader(&mut file).map_err(|err| err.to_string())?;
-        picture.set_pic_type(PictureType::CoverFront);
-        let front: Vec<usize> = tag
-            .pictures()
-            .iter()
-            .enumerate()
-            .filter(|(_, picture)| picture.pic_type() == PictureType::CoverFront)
-            .map(|(index, _)| index)
-            .collect();
-        for index in front.into_iter().rev() {
-            tag.remove_picture(index);
-        }
-        tag.push_picture(picture);
+        set_front_cover(tag, cover)?;
     }
     tagged
         .save_to_path(path, WriteOptions::default())
         .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+pub fn embed_cover(path: &Path, cover_path: &Path) -> Result<(), String> {
+    let mut tagged = Probe::open(path)
+        .map_err(|err| err.to_string())?
+        .read()
+        .map_err(|err| err.to_string())?;
+    if tagged.primary_tag().is_none() {
+        let tag_type = tagged.primary_tag_type();
+        tagged.insert_tag(Tag::new(tag_type));
+    }
+    let tag = tagged
+        .primary_tag_mut()
+        .ok_or_else(|| "This format does not accept tags.".to_string())?;
+    set_front_cover(tag, cover_path)?;
+    tagged
+        .save_to_path(path, WriteOptions::default())
+        .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+fn set_front_cover(tag: &mut Tag, cover_path: &Path) -> Result<(), String> {
+    let mut file = File::open(cover_path).map_err(|err| err.to_string())?;
+    let mut picture = Picture::from_reader(&mut file).map_err(|err| err.to_string())?;
+    picture.set_pic_type(PictureType::CoverFront);
+    let front: Vec<usize> = tag
+        .pictures()
+        .iter()
+        .enumerate()
+        .filter(|(_, picture)| picture.pic_type() == PictureType::CoverFront)
+        .map(|(index, _)| index)
+        .collect();
+    for index in front.into_iter().rev() {
+        tag.remove_picture(index);
+    }
+    tag.push_picture(picture);
     Ok(())
 }
 

@@ -1,5 +1,6 @@
 import { Download, ListPlus, MoreHorizontal, Music, Pencil, SlidersHorizontal, Trash2 } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
+import { Cover } from "@/components/Cover"
 import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -8,7 +9,6 @@ import { Slider } from "@/components/ui/slider"
 import { LibraryMenu, requestExport, requestFileImport, requestFolderImport } from "@/features/LibraryMenu"
 import { TrackBrowse, ListingToolsButton } from "@/features/TrackBrowse"
 import * as api from "@/lib/api"
-import { useExportDir } from "@/lib/export-dir"
 import type { Track } from "@/lib/types"
 import { tally } from "@/lib/format"
 import { useSectionReady } from "@/lib/section"
@@ -33,8 +33,7 @@ export function LibraryView() {
   const playTracks = usePlayer((state) => state.playTracks)
   const currentId = usePlayer((state) => state.trackId)
   const selected = useSelection()
-  const exportDir = useExportDir()
-  const [addId, setAddId] = useState<string | null>(null)
+  const [addIds, setAddIds] = useState<string[]>([])
   const [volumeTrack, setVolumeTrack] = useState<Track | null>(null)
   const [trashTrack, setTrashTrack] = useState<Track | null>(null)
   useEffect(() => {
@@ -65,6 +64,11 @@ export function LibraryView() {
     setSelection(selected.includes(id) ? selected.filter((item) => item !== id) : [...selected, id])
   }
 
+  function queueFor(id: string) {
+    if (selected.length > 1 && selected.includes(id)) return selected
+    return [id]
+  }
+
   return (
     <section className="flex h-full min-h-0 flex-col">
       <header className="flex items-start gap-2 px-4 py-3 sm:px-6 sm:py-4">
@@ -73,14 +77,8 @@ export function LibraryView() {
           <p className="text-base text-muted-foreground">{ready ? `${tracks.length} tracks · ${tally(tracks)}` : "Opening the library…"}</p>
         </div>
         <ListingToolsButton listingKey="library" />
-        <LibraryMenu />
+        <LibraryMenu onAddToPlaylist={setAddIds} />
       </header>
-      {exportDir ? (
-        <div className="flex flex-wrap items-center gap-2 px-4 pb-2 text-sm text-muted-foreground sm:px-6">
-          <span className="min-w-0 truncate">Saving to {exportDir}</span>
-          <Button variant="ghost" size="sm" onClick={() => void api.revealPath(exportDir).catch(showError)}>Open folder</Button>
-        </div>
-      ) : null}
       {!ready ? null : tracks.length === 0 ? (
         <EmptyLibrary filtered={false} onFiles={() => requestFileImport()} onFolder={() => requestFolderImport()} />
       ) : (
@@ -93,7 +91,7 @@ export function LibraryView() {
           contextActions={(track) => [
             { label: "Edit", icon: <Pencil className="size-4" />, onSelect: () => setEditingId(track.id) },
             { label: "Track volume", icon: <SlidersHorizontal className="size-4" />, onSelect: () => setVolumeTrack(track) },
-            { label: "Add to playlist", icon: <ListPlus className="size-4" />, onSelect: () => setAddId(track.id) },
+            { label: "Add to playlist", icon: <ListPlus className="size-4" />, onSelect: () => setAddIds(queueFor(track.id)) },
             { label: "Export", icon: <Download className="size-4" />, onSelect: () => requestExport([track.id]) },
             { label: "Move to Trash", icon: <Trash2 className="size-4" />, onSelect: () => setTrashTrack(track) },
           ]}
@@ -107,16 +105,16 @@ export function LibraryView() {
                 onChange={() => toggle(track.id)}
                 aria-label={`Select ${track.title}`}
               />
-              <TrackMenu track={track} onEdit={() => setEditingId(track.id)} onAdd={() => setAddId(track.id)} onVolume={() => setVolumeTrack(track)} onExport={() => requestExport([track.id])} onDelete={() => setTrashTrack(track)} />
+              <TrackMenu track={track} onEdit={() => setEditingId(track.id)} onAdd={() => setAddIds(queueFor(track.id))} onVolume={() => setVolumeTrack(track)} onExport={() => requestExport([track.id])} onDelete={() => setTrashTrack(track)} />
             </>
           )}
           empty={<EmptyLibrary filtered onFiles={() => requestFileImport()} onFolder={() => requestFolderImport()} />}
         />
       )}
-      <Dialog open={addId != null} onOpenChange={(open) => !open && setAddId(null)}>
+      <Dialog open={addIds.length > 0} onOpenChange={(open) => !open && setAddIds([])}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Add to playlist</DialogTitle>
+            <DialogTitle>{addIds.length > 1 ? `Add ${addIds.length} tracks to a playlist` : "Add to playlist"}</DialogTitle>
           </DialogHeader>
           {playlists.length === 0 ? <p className="text-sm text-muted-foreground">Create a playlist first.</p> : null}
           <div className="space-y-1">
@@ -124,14 +122,16 @@ export function LibraryView() {
               <Button
                 key={playlist.id}
                 variant="ghost"
-                className="w-full justify-start"
+                className="h-auto w-full justify-start gap-3 py-1.5"
                 onClick={() => {
-                  if (!addId) return
-                  void addToPlaylist(playlist.id, [addId]).catch(showError)
-                  setAddId(null)
+                  const ids = addIds
+                  if (!ids.length) return
+                  setAddIds([])
+                  void addToPlaylist(playlist.id, ids).then(() => setSelection([])).catch(showError)
                 }}
               >
-                {playlist.name}
+                <Cover path={playlist.coverPath} className="size-10 shrink-0 rounded" />
+                <span className="min-w-0 truncate">{playlist.name}</span>
               </Button>
             ))}
           </div>

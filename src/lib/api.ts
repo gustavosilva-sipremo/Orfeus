@@ -263,6 +263,7 @@ export function youtubeDownload(request: {
   videoDir: string
   keepVideo: boolean
   resolution?: number | null
+  downloadThumb: boolean
 }) {
   return call<YoutubeDone>("youtube_download", { request })
 }
