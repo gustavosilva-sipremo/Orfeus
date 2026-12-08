@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import * as api from "@/lib/api"
 import { appIconPath, builtinBackgroundId, forgetFavorite, isAppIcon, isBuiltinBackground, publicAsset, toggleFavorite, useAppearance, writeBackground } from "@/lib/appearance"
+import { ImageAdjuster } from "@/features/ImageAdjuster"
 import { imageFileFromList, isImagePath, keepBackground, keepBackgroundFile, watchCoverDrop } from "@/lib/covers"
 import { loadCover, localCoverUrl } from "@/lib/media"
 import type { SavedCover } from "@/lib/types"
@@ -41,6 +42,8 @@ export function CoverGallery() {
   const [ready, setReady] = useState(false)
   const [viewing, setViewing] = useState<number | null>(null)
   const [pending, setPending] = useState<SavedCover | null>(null)
+  const [adjusting, setAdjusting] = useState(false)
+  const [adjustPath, setAdjustPath] = useState<string | null>(null)
   const [removing, setRemoving] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [order, setOrder] = useState<"newest" | "oldest" | "used">("newest")
@@ -265,6 +268,7 @@ export function CoverGallery() {
                   <Star className={`size-4 ${favorites.includes(current.path) ? "fill-amber-200 text-amber-200" : ""}`} />
                   {favorites.includes(current.path) ? "Favorited" : "Favorite"}
                 </Button>
+                <Button size="sm" variant="outline" onClick={() => { setAdjustPath(current.path); setAdjusting(true) }}>Adjust</Button>
                 <Button size="sm" onClick={() => writeBackground(current.path)}>
                   {(isBuiltinBackground(current.path) ? isBuiltinBackground(background) : background === current.path) ? "Current background" : "Use as background"}
                 </Button>
@@ -292,6 +296,13 @@ export function CoverGallery() {
           ) : null}
         </div>
       ) : null}
+      <ImageAdjuster
+        open={adjusting}
+        source={adjustPath}
+        mode="background"
+        onOpenChange={setAdjusting}
+        onSave={async (path) => { await keepBackground(path) }}
+      />
       <Dialog open={pending != null} onOpenChange={(open) => !open && !removing && setPending(null)}>
         <DialogContent className="w-[min(28rem,calc(100%-2rem))]">
           <DialogHeader>

@@ -10,7 +10,7 @@ function onWheel(event: WheelEvent) {
   if (event.altKey || event.ctrlKey || event.metaKey) return
   if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
   const target = event.target
-  if (!(target instanceof Element) || target.closest("textarea, select")) return
+  if (!(target instanceof Element) || target.closest("textarea, select, [data-adjust-zoom]")) return
   let node = target.closest<HTMLElement>("[data-wheel-scroll]")
   while (node) {
     const delta = pixels(event, node)

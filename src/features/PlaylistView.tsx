@@ -10,8 +10,9 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { BurnDialog } from "@/features/BurnDialog"
 import { ExtractDialog } from "@/features/ExtractDialog"
 import { CoverPicker } from "@/features/CoverPicker"
+import { ImageAdjuster } from "@/features/ImageAdjuster"
 import { TrackBrowse, ListingToolsButton } from "@/features/TrackBrowse"
-import { isBuiltinBackground } from "@/lib/appearance"
+import { isBuiltinBackground, useAppearance } from "@/lib/appearance"
 import * as api from "@/lib/api"
 import { imageFileFromList, imageFromClipboard, isImagePath, stageImageFile, watchCoverDrop } from "@/lib/covers"
 import { artistLabel, formatDuration, loopHint, loopLabel, nextLoop, sourceLabel, tally } from "@/lib/format"
@@ -47,6 +48,8 @@ export function PlaylistView({ id }: { id: string }) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [confirmCover, setConfirmCover] = useState(false)
   const [confirmTrack, setConfirmTrack] = useState<Track | null>(null)
+  const [adjustTarget, setAdjustTarget] = useState<"cover" | "background" | null>(null)
+  const appBackground = useAppearance().background
   useSectionReady(ready)
 
   const ordered = useMemo(() => {
@@ -165,13 +168,17 @@ export function PlaylistView({ id }: { id: string }) {
               <div className="flex flex-wrap justify-center gap-2">
                 <Button variant="outline" size="sm" onClick={() => void changeCover().catch(showError)}>Choose file</Button>
                 <Button variant="outline" size="sm" onClick={() => setSavedOpen(true)}>Saved covers</Button>
+                <Button variant="outline" size="sm" disabled={!playlist.coverPath} onClick={() => setAdjustTarget("cover")}>Adjust</Button>
                 <Button variant="ghost" size="sm" disabled={!playlist.coverPath} onClick={() => setConfirmCover(true)}>Remove</Button>
               </div>
             </section>
             <section className="glass space-y-3 rounded-2xl p-4">
               <h3 className="text-sm tracking-[0.16em] text-gold uppercase">Background</h3>
               <p className="text-sm text-muted-foreground">Shown behind the app while this playlist is open.</p>
-              <Button variant="outline" onClick={() => setBackgroundOpen(true)}>Choose background</Button>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" onClick={() => setBackgroundOpen(true)}>Choose background</Button>
+                <Button variant="outline" onClick={() => setAdjustTarget("background")}>Adjust</Button>
+              </div>
             </section>
             <section className="glass space-y-3 rounded-2xl p-4">
               <h3 className="text-sm tracking-[0.16em] text-gold uppercase">Playback</h3>
@@ -229,6 +236,16 @@ export function PlaylistView({ id }: { id: string }) {
             ? savePlaylist({ id, clearBackground: true })
             : savePlaylist({ id, backgroundSource: path })
           void save.catch(showError)
+        }}
+      />
+      <ImageAdjuster
+        open={adjustTarget != null}
+        source={adjustTarget === "background" ? (playlist.backgroundPath || appBackground) : playlist.coverPath}
+        mode={adjustTarget === "background" ? "background" : "cover"}
+        onOpenChange={(open) => { if (!open) setAdjustTarget(null) }}
+        onSave={async (path) => {
+          if (adjustTarget === "background") await savePlaylist({ id, backgroundSource: path })
+          else await savePlaylist({ id, coverSource: path })
         }}
       />
       <ConfirmDialog

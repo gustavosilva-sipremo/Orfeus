@@ -11,6 +11,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { Slider } from "@/components/ui/slider"
 import { Textarea } from "@/components/ui/textarea"
 import { CoverPicker } from "@/features/CoverPicker"
+import { ImageAdjuster } from "@/features/ImageAdjuster"
 import * as api from "@/lib/api"
 import { imageFileFromList, imageFromClipboard, stageImageFile, watchCoverDrop } from "@/lib/covers"
 import type { FieldLookup, LyricAlt, LyricOption, SearchHit } from "@/lib/types"
@@ -48,6 +49,7 @@ export function EditorSheet() {
   const [localError, setLocalError] = useState<string | null>(null)
   const [coverDropping, setCoverDropping] = useState(false)
   const [savedOpen, setSavedOpen] = useState(false)
+  const [adjustOpen, setAdjustOpen] = useState(false)
   const [confirmClear, setConfirmClear] = useState(false)
   const [confirmAlt, setConfirmAlt] = useState<string | null>(null)
   const playingId = usePlayer((state) => state.trackId)
@@ -242,10 +244,11 @@ export function EditorSheet() {
           >
             <h3 className="text-center text-sm tracking-[0.16em] text-gold uppercase">Artwork</h3>
             <Cover path={preview} className="mx-auto size-40 rounded-xl" />
-            <p className="text-center text-sm text-muted-foreground">Click this section, then press Ctrl+V, or drop an image here. You can also pick a file or a cover already in the gallery. A square picture, 1400×1400 or larger, works best.</p>
+            <p className="text-center text-sm text-muted-foreground">Click this section, then press Ctrl+V, or drop an image here.</p>
             <div className="flex flex-wrap justify-center gap-2">
               <Button variant="outline" size="sm" onClick={() => void chooseCover()}>File</Button>
               <Button variant="outline" size="sm" onClick={() => setSavedOpen(true)}>Saved</Button>
+              <Button variant="outline" size="sm" disabled={!preview} onClick={() => setAdjustOpen(true)}>Adjust</Button>
               <Button variant="ghost" size="sm" disabled={!preview} onClick={() => setConfirmClear(true)}>Remove</Button>
             </div>
           </section>
@@ -278,6 +281,16 @@ export function EditorSheet() {
             open={savedOpen}
             onOpenChange={setSavedOpen}
             onPick={(path) => {
+              setCoverSource(path)
+              setClearCover(false)
+            }}
+          />
+          <ImageAdjuster
+            open={adjustOpen}
+            source={preview}
+            mode="cover"
+            onOpenChange={setAdjustOpen}
+            onSave={(path) => {
               setCoverSource(path)
               setClearCover(false)
             }}
