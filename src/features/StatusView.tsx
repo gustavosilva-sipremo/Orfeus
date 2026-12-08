@@ -114,7 +114,7 @@ export function StatusView() {
               {top.map((item, index) => (
                 <li key={item.trackId} className="flex items-center gap-3 rounded-xl border border-border bg-card/70 px-3 py-2">
                   <span className="serif w-6 text-center text-2xl">{index + 1}</span>
-                  <Cover path={item.coverPath} className="size-12 rounded-md" />
+                  <Cover path={item.coverPath} eager className="size-12 rounded-md" />
                   <div className="min-w-0 flex-1">
                     <p className="truncate">{item.title}</p>
                     <p className="truncate text-sm text-muted-foreground">{artistLabel(item.artist)}</p>
@@ -130,7 +130,7 @@ export function StatusView() {
             <ul className="space-y-1">
               {history.map((row) => (
                 <li key={row.id} className="flex items-center gap-3 px-1 py-2">
-                  <Cover path={row.coverPath} className="size-10 rounded-md" />
+                  <Cover path={row.coverPath} eager className="size-10 rounded-md" />
                   <div className="min-w-0 flex-1">
                     <p className="truncate">{row.title}</p>
                     <p className="truncate text-sm text-muted-foreground">{artistLabel(row.artist)}</p>

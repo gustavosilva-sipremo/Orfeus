@@ -1,34 +1,39 @@
 import { Disc3 } from "lucide-react"
 import { useEffect, useState, type CSSProperties } from "react"
-import { loadCover, mediaUrl } from "@/lib/media"
+import { publicAsset } from "@/lib/appearance"
+import { loadCover, localCoverUrl, mediaUrl } from "@/lib/media"
 import { cn } from "@/lib/utils"
 
-export function Cover({ path, className, style }: { path: string | null; className?: string; style?: CSSProperties }) {
-  const direct = mediaUrl(path)
+export function Cover({ path, className, style, eager = false }: { path: string | null; className?: string; style?: CSSProperties; eager?: boolean }) {
+  const direct = publicAsset(path) || mediaUrl(path) || localCoverUrl(path)
   const [src, setSrc] = useState<string | null>(direct)
+  const [triedFile, setTriedFile] = useState(false)
 
   useEffect(() => {
-    if (!path || direct) {
-      setSrc(direct)
-      return
-    }
-    let alive = true
-    setSrc(null)
-    void loadCover(path).then(
-      (url) => {
-        if (alive) setSrc(url)
-      },
-      () => {
-        if (alive) setSrc(null)
-      },
-    )
-    return () => {
-      alive = false
-    }
-  }, [path, direct])
+    setSrc(direct)
+    setTriedFile(false)
+  }, [direct, path])
 
   if (!src) return <EmptyCover className={className} style={style} />
-  return <FittedImage src={src} className={className} style={style} onError={() => setSrc(null)} />
+  return (
+    <FittedImage
+      src={src}
+      eager={eager}
+      className={className}
+      style={style}
+      onError={() => {
+        if (!path || publicAsset(path) || mediaUrl(path) || triedFile) {
+          setSrc(null)
+          return
+        }
+        setTriedFile(true)
+        void loadCover(path).then(
+          (url) => setSrc(url),
+          () => setSrc(null),
+        )
+      }}
+    />
+  )
 }
 
 export function FittedImage({

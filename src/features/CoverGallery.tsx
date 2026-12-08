@@ -5,7 +5,7 @@ import { Pager } from "@/components/Pager"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import * as api from "@/lib/api"
-import { builtinBackground, builtinBackgroundId, forgetFavorite, isBuiltinBackground, toggleFavorite, useAppearance, writeBackground } from "@/lib/appearance"
+import { appIconPath, builtinBackgroundId, forgetFavorite, isAppIcon, isBuiltinBackground, publicAsset, toggleFavorite, useAppearance, writeBackground } from "@/lib/appearance"
 import { imageFileFromList, isImagePath, keepBackground, keepBackgroundFile, watchCoverDrop } from "@/lib/covers"
 import { loadCover, localCoverUrl } from "@/lib/media"
 import type { SavedCover } from "@/lib/types"
@@ -19,6 +19,20 @@ const builtinCover: SavedCover = {
   label: "Orpheus and Eurydice",
   addedAt: 0,
   holders: [],
+}
+
+const appIconCover: SavedCover = {
+  path: appIconPath,
+  uses: 0,
+  label: "Orfeus",
+  addedAt: 0,
+  holders: [],
+}
+
+const bundledCovers = [builtinCover, appIconCover]
+
+function isBundledCover(path: string) {
+  return isBuiltinBackground(path) || isAppIcon(path)
 }
 
 export function CoverGallery() {
@@ -39,7 +53,9 @@ export function CoverGallery() {
     const pinned = new Set(favorites)
     const favoriteCovers = next.filter((cover) => pinned.has(cover.path))
     const rest = next.filter((cover) => !pinned.has(cover.path))
-    return pinned.has(builtinBackgroundId) ? [builtinCover, ...favoriteCovers, ...rest] : [...favoriteCovers, builtinCover, ...rest]
+    const pinnedBundled = bundledCovers.filter((cover) => pinned.has(cover.path))
+    const openBundled = bundledCovers.filter((cover) => !pinned.has(cover.path))
+    return [...pinnedBundled, ...favoriteCovers, ...openBundled, ...rest]
   }, [covers, favorites, order])
   const pageSize = 24
   const pages = Math.max(1, Math.ceil(shown.length / pageSize))
@@ -111,11 +127,11 @@ export function CoverGallery() {
   }, [shown.length, viewing])
 
   async function removeCover() {
-    if (!pending || removing) return
+    if (!pending || removing || isBundledCover(pending.path)) return
     setRemoving(true)
     try {
       await api.deleteCover(pending.path)
-      const next = shown.filter((cover) => cover.path !== pending.path && !isBuiltinBackground(cover.path))
+      const next = shown.filter((cover) => cover.path !== pending.path && !isBundledCover(cover.path))
       setCovers(next)
       setViewing((index) => {
         if (index == null) return index
@@ -169,8 +185,8 @@ export function CoverGallery() {
         <ul data-wheel-scroll="" className="grid min-h-0 flex-1 auto-rows-max grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] content-start gap-3 overflow-auto px-4 pb-6 sm:px-6">
           {pageCovers.map((cover, offset) => {
             const index = pageStart + offset
-            const locked = isBuiltinBackground(cover.path)
-            const active = locked ? isBuiltinBackground(background) : background === cover.path
+            const locked = isBundledCover(cover.path)
+            const active = isBuiltinBackground(cover.path) ? isBuiltinBackground(background) : background === cover.path
             const favorite = favorites.includes(cover.path)
             return (
             <li key={cover.path}>
@@ -189,10 +205,7 @@ export function CoverGallery() {
                 <button type="button" className="w-full cursor-pointer text-left" onClick={() => setViewing(index)}>
                   <LocalCover path={cover.path} className="aspect-square w-full rounded-xl" />
                   <span className="mt-2 block truncate px-1 text-sm">{cover.label}</span>
-                  <span className="px-1 text-xs text-muted-foreground">{locked ? "Default background" : cover.uses === 1 ? "1 use" : `${cover.uses} uses`}</span>
-                </button>
-                <button type="button" className="cursor-pointer px-1 pb-2 text-xs text-foreground underline" onClick={() => writeBackground(cover.path)}>
-                  {active ? "Current background" : "Use as background"}
+                  <span className="block truncate px-1 pb-2 text-xs text-muted-foreground">{isBuiltinBackground(cover.path) ? "Default background" : isAppIcon(cover.path) ? "App icon" : cover.uses === 1 ? "1 use" : `${cover.uses} uses`}</span>
                 </button>
                 {locked ? null : (
                 <button
@@ -231,11 +244,15 @@ export function CoverGallery() {
           ) : null}
           <figure key={current.path} className="cover-view flex max-h-full max-w-3xl flex-col items-center" onClick={(event) => event.stopPropagation()}>
             <div className="overflow-hidden rounded-2xl">
-              <LocalCover path={current.path} eager className="cover-drift max-h-[72vh] w-auto max-w-[min(72vh,80vw)] object-contain" />
+              <LocalCover
+                path={current.path}
+                eager
+                className={`cover-drift object-contain ${isAppIcon(current.path) ? "size-[min(70vh,78vw)]" : "max-h-[72vh] w-auto max-w-[min(72vh,80vw)]"}`}
+              />
             </div>
             <figcaption className="mt-4 text-center">
               <p className="serif text-2xl">{current.label}</p>
-              <p className="text-sm text-muted-foreground">{isBuiltinBackground(current.path) ? "The original painting. It stays in the app." : current.uses === 1 ? "Used once" : `Used ${current.uses} times`}</p>
+              <p className="text-sm text-muted-foreground">{isBuiltinBackground(current.path) ? "The original painting. It stays in the app." : isAppIcon(current.path) ? "The app icon. It stays in the app." : current.uses === 1 ? "Used once" : `Used ${current.uses} times`}</p>
               <div className="mt-3 flex justify-center gap-2">
                 <Button
                   size="sm"
@@ -251,7 +268,7 @@ export function CoverGallery() {
                 <Button size="sm" onClick={() => writeBackground(current.path)}>
                   {(isBuiltinBackground(current.path) ? isBuiltinBackground(background) : background === current.path) ? "Current background" : "Use as background"}
                 </Button>
-                {isBuiltinBackground(current.path) ? null : (
+                {isBundledCover(current.path) ? null : (
                   <Button variant="pigment" size="sm" onClick={() => setPending(current)}>
                     <Trash2 className="size-4" />
                     Delete
@@ -307,15 +324,15 @@ export function CoverGallery() {
 }
 
 function LocalCover({ path, className, style, eager }: { path: string; className?: string; style?: CSSProperties; eager?: boolean }) {
-  const builtin = isBuiltinBackground(path)
-  const direct = builtin ? builtinBackground : localCoverUrl(path)
+  const bundled = publicAsset(path)
+  const direct = bundled || localCoverUrl(path)
   const [src, setSrc] = useState<string | null>(direct)
   const [triedFile, setTriedFile] = useState(false)
 
   useEffect(() => {
-    setSrc(builtin ? builtinBackground : localCoverUrl(path))
+    setSrc(bundled || localCoverUrl(path))
     setTriedFile(false)
-  }, [builtin, path])
+  }, [bundled, path])
 
   if (!src) {
     return <div className={cn("bg-[#111111]", className)} style={style} />
@@ -328,7 +345,7 @@ function LocalCover({ path, className, style, eager }: { path: string; className
       className={className}
       style={style}
       onError={() => {
-        if (builtin || triedFile) {
+        if (bundled || triedFile) {
           setSrc(null)
           return
         }

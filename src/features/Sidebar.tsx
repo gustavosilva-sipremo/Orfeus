@@ -4,6 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog"
 import { Cover } from "@/components/Cover"
 import { LightMenu } from "@/components/kit/LightMenu"
 import { Button } from "@/components/ui/button"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import * as api from "@/lib/api"
@@ -38,6 +39,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const [openShelf, setOpenShelf] = useState(false)
   const [name, setName] = useState("")
   const [shelfName, setShelfName] = useState("")
+  const [pendingShelf, setPendingShelf] = useState<{ id: string; name: string } | null>(null)
   if (pendingView && sectionReady && sameView(view, pendingView)) {
     lockRef.current = false
     setPendingView(null)
@@ -91,7 +93,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                   aria-label={`Remove ${shelf.name}`}
                   onClick={(event) => {
                     event.stopPropagation()
-                    void removeShelf(shelf.id).catch((reason: unknown) => useLibrary.setState({ error: message(reason) }))
+                    setPendingShelf({ id: shelf.id, name: shelf.name })
                   }}
                 >
                   <X className="size-4" />
@@ -279,6 +281,19 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           </form>
         </DialogContent>
       </Dialog>
+      <ConfirmDialog
+        open={pendingShelf != null}
+        title={`Remove ${pendingShelf?.name ?? "this library"}?`}
+        body="This library leaves the sidebar. Its tracks move to another library and stay on disk."
+        confirm="Remove library"
+        onOpenChange={(open) => { if (!open) setPendingShelf(null) }}
+        onConfirm={() => {
+          if (!pendingShelf) return
+          const id = pendingShelf.id
+          setPendingShelf(null)
+          void removeShelf(id).catch((reason: unknown) => useLibrary.setState({ error: message(reason) }))
+        }}
+      />
     </aside>
   )
 }

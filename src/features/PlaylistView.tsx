@@ -1,14 +1,16 @@
 import { open } from "@tauri-apps/plugin-dialog"
-import { ArrowDown, ArrowUp, Disc, Package, Play, Trash2 } from "lucide-react"
+import { ArrowDown, ArrowUp, Disc, Package, Pencil, Play, Trash2 } from "lucide-react"
 import { useEffect, useMemo, useState, type DragEvent } from "react"
 import { Cover } from "@/components/Cover"
 import { Button } from "@/components/ui/button"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { BurnDialog } from "@/features/BurnDialog"
 import { ExtractDialog } from "@/features/ExtractDialog"
 import { CoverPicker } from "@/features/CoverPicker"
-import { TrackBrowse } from "@/features/TrackBrowse"
+import { TrackBrowse, ListingToolsButton } from "@/features/TrackBrowse"
 import { isBuiltinBackground } from "@/lib/appearance"
 import * as api from "@/lib/api"
 import { imageFileFromList, imageFromClipboard, isImagePath, stageImageFile, watchCoverDrop } from "@/lib/covers"
@@ -41,7 +43,10 @@ export function PlaylistView({ id }: { id: string }) {
   const [coverDropping, setCoverDropping] = useState(false)
   const [burnOpen, setBurnOpen] = useState(false)
   const [extractOpen, setExtractOpen] = useState(false)
-  const [coverArmed, setCoverArmed] = useState(false)
+  const [sheetOpen, setSheetOpen] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [confirmCover, setConfirmCover] = useState(false)
+  const [confirmTrack, setConfirmTrack] = useState<Track | null>(null)
   useSectionReady(ready)
 
   const ordered = useMemo(() => {
@@ -53,14 +58,14 @@ export function PlaylistView({ id }: { id: string }) {
 
   useEffect(() => {
     return watchCoverDrop((path) => {
-      if (!isImagePath(path) || useLibrary.getState().editingId) return
+      if (!isImagePath(path) || !sheetOpen || useLibrary.getState().editingId) return
       void savePlaylist({ id, coverSource: path }).catch(showError)
     })
-  }, [id, savePlaylist])
+  }, [id, savePlaylist, sheetOpen])
 
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
-      if (!coverArmed || useLibrary.getState().editingId) return
+      if (!sheetOpen || useLibrary.getState().editingId) return
       const target = event.target as HTMLElement | null
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return
       const file = imageFromClipboard(event.clipboardData)
@@ -72,7 +77,7 @@ export function PlaylistView({ id }: { id: string }) {
     }
     window.addEventListener("paste", onPaste)
     return () => window.removeEventListener("paste", onPaste)
-  }, [coverArmed, id])
+  }, [id, sheetOpen])
 
   if (!ready) return null
 
@@ -112,76 +117,95 @@ export function PlaylistView({ id }: { id: string }) {
 
   return (
     <section className="flex h-full min-h-0 flex-col">
-      <header className="grid items-start gap-4 px-4 py-4 sm:px-6 sm:py-5 lg:grid-cols-[auto_minmax(0,1fr)]">
-        <div
-          className={`flex w-full max-w-44 shrink-0 flex-col items-center rounded-xl border border-white/10 bg-black/30 p-3 text-center ${coverDropping || coverArmed ? "ring-2 ring-white" : ""}`}
-          onClick={() => setCoverArmed(true)}
-          onDragEnter={(event) => {
-            event.preventDefault()
-            setCoverDropping(true)
-          }}
-          onDragOver={(event) => event.preventDefault()}
-          onDragLeave={() => setCoverDropping(false)}
-          onDrop={(event) => void dropCover(event)}
-        >
-          <button type="button" onClick={() => void changeCover().catch(showError)} className="cursor-pointer">
-            <Cover path={playlist.coverPath} className="size-32 rounded-xl sm:size-36" />
-          </button>
-          <div className="mt-2 flex gap-2">
-            <Button variant="outline" size="sm" onClick={() => void changeCover().catch(showError)}>File</Button>
-            <Button variant="ghost" size="sm" onClick={() => setSavedOpen(true)}>Saved</Button>
+      <header className="flex items-start gap-2 px-4 py-3 sm:px-6 sm:py-4">
+        <div className="mr-auto flex min-w-0 items-center gap-4">
+          <Cover path={playlist.coverPath} className="size-16 shrink-0 rounded-xl sm:size-20" />
+          <div className="min-w-0">
+            <p className="text-xs tracking-[0.22em] text-gold uppercase">Playlist</p>
+            <h2 className="serif truncate text-3xl sm:text-4xl">{playlist.name}</h2>
+            <p className="text-base text-muted-foreground">{ordered.length} tracks · {tally(ordered)}</p>
           </div>
         </div>
-        <CoverPicker open={savedOpen} onOpenChange={setSavedOpen} onPick={(path) => void savePlaylist({ id, coverSource: path }).catch(showError)} />
-        <CoverPicker
-          open={backgroundOpen}
-          onOpenChange={setBackgroundOpen}
-          title="Playlist background"
-          includeDefault
-          onPick={(path) => {
-            const save = isBuiltinBackground(path)
-              ? savePlaylist({ id, clearBackground: true })
-              : savePlaylist({ id, backgroundSource: path })
-            void save.catch(showError)
-          }}
-        />
-        <div className="min-w-0">
-          <p className="text-xs tracking-[0.22em] text-gold uppercase">Playlist</p>
-          <Input
-            value={shownName}
-            onChange={(event) => setName(event.target.value)}
-            onBlur={() => {
-              const next = shownName.trim()
-              if (next && next !== playlist.name) void savePlaylist({ id: playlist.id, name: next }).catch(showError)
-            }}
-            className="serif mt-1 h-auto border-transparent bg-transparent px-0 text-3xl focus-visible:ring-0 sm:text-4xl"
-            maxLength={80}
-          />
-          <p className="text-base text-muted-foreground">{ordered.length} tracks · {tally(ordered)}</p>
-          <div className="mt-4 flex flex-wrap gap-2">
-          <Button variant="outline" onClick={() => setBackgroundOpen(true)}>Background</Button>
-          <Button onClick={() => void playTracks(ordered, 0, playlist.loopMode, playlist.id)} disabled={!ordered.length}>
-            <Play className="size-5" />
-            Play
-          </Button>
-          <Button variant="outline" title={loopHint(playlist.loopMode)} onClick={() => void savePlaylist({ id: playlist.id, loopMode: nextLoop(playlist.loopMode) }).catch(showError)}>
-            {loopLabel(playlist.loopMode)}
-          </Button>
-          <Button variant="outline" onClick={() => setAdding(true)}>Add</Button>
-          <Button variant="outline" disabled={!ordered.length} onClick={() => setExtractOpen(true)}>
-            <Package className="size-5" />
-            Extract playlist
-          </Button>
-          <Button variant="outline" disabled={!ordered.length} onClick={() => setBurnOpen(true)}>
-            <Disc className="size-5" />
-            Burn CD or DVD
-          </Button>
-          <Button variant="ghost" onClick={() => void deletePlaylist(playlist.id).catch(showError)} aria-label="Delete playlist">
-            <Trash2 className="size-5" />
-          </Button>
-          </div>
-        </div>
+        <ListingToolsButton listingKey="playlist" />
+        <Button variant="outline" size="icon" className="shrink-0 border-white/10 bg-black/35 backdrop-blur-md hover:bg-black/55" aria-label="Edit playlist" onClick={() => setSheetOpen(true)}>
+          <Pencil className="size-4" />
+        </Button>
       </header>
+      <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+        <SheetContent>
+          <SheetTitle>Edit playlist</SheetTitle>
+          <p className="mt-1 text-sm text-muted-foreground">Icon, background, playback, and the disc actions live here.</p>
+          <div data-wheel-scroll="" className="mt-5 flex min-h-0 flex-1 flex-col gap-5 overflow-auto pr-1">
+            <section className="glass space-y-3 rounded-2xl p-4">
+              <h3 className="text-sm tracking-[0.16em] text-gold uppercase">Name</h3>
+              <Input
+                value={shownName}
+                onChange={(event) => setName(event.target.value)}
+                onBlur={() => {
+                  const next = shownName.trim()
+                  if (next && next !== playlist.name) void savePlaylist({ id: playlist.id, name: next }).catch(showError)
+                }}
+                aria-label="Playlist name"
+                maxLength={80}
+              />
+            </section>
+            <section
+              className={`glass space-y-3 rounded-2xl p-4 ${coverDropping ? "ring-2 ring-white" : ""}`}
+              onDragEnter={(event) => {
+                event.preventDefault()
+                setCoverDropping(true)
+              }}
+              onDragOver={(event) => event.preventDefault()}
+              onDragLeave={() => setCoverDropping(false)}
+              onDrop={(event) => void dropCover(event)}
+            >
+              <h3 className="text-center text-sm tracking-[0.16em] text-gold uppercase">Icon</h3>
+              <Cover path={playlist.coverPath} className="mx-auto size-40 rounded-xl" />
+              <p className="text-center text-sm text-muted-foreground">Drop a picture here, or paste one with Ctrl+V. The icon is separate from the playlist background.</p>
+              <div className="flex flex-wrap justify-center gap-2">
+                <Button variant="outline" size="sm" onClick={() => void changeCover().catch(showError)}>Choose file</Button>
+                <Button variant="outline" size="sm" onClick={() => setSavedOpen(true)}>Saved covers</Button>
+                <Button variant="ghost" size="sm" disabled={!playlist.coverPath} onClick={() => setConfirmCover(true)}>Remove</Button>
+              </div>
+            </section>
+            <section className="glass space-y-3 rounded-2xl p-4">
+              <h3 className="text-sm tracking-[0.16em] text-gold uppercase">Background</h3>
+              <p className="text-sm text-muted-foreground">Shown behind the app while this playlist is open.</p>
+              <Button variant="outline" onClick={() => setBackgroundOpen(true)}>Choose background</Button>
+            </section>
+            <section className="glass space-y-3 rounded-2xl p-4">
+              <h3 className="text-sm tracking-[0.16em] text-gold uppercase">Playback</h3>
+              <div className="flex flex-wrap gap-2">
+                <Button onClick={() => void playTracks(ordered, 0, playlist.loopMode, playlist.id)} disabled={!ordered.length}>
+                  <Play className="size-5" />
+                  Play
+                </Button>
+                <Button variant="outline" title={loopHint(playlist.loopMode)} onClick={() => void savePlaylist({ id: playlist.id, loopMode: nextLoop(playlist.loopMode) }).catch(showError)}>
+                  {loopLabel(playlist.loopMode)}
+                </Button>
+                <Button variant="outline" onClick={() => { setSheetOpen(false); setAdding(true) }}>Add tracks</Button>
+              </div>
+            </section>
+            <section className="glass space-y-3 rounded-2xl p-4">
+              <h3 className="text-sm tracking-[0.16em] text-gold uppercase">Disc</h3>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" disabled={!ordered.length} onClick={() => setExtractOpen(true)}>
+                  <Package className="size-5" />
+                  Extract playlist
+                </Button>
+                <Button variant="outline" disabled={!ordered.length} onClick={() => setBurnOpen(true)}>
+                  <Disc className="size-5" />
+                  Burn CD or DVD
+                </Button>
+              </div>
+            </section>
+            <Button variant="pigment" className="h-auto shrink-0 px-6 py-4" onClick={() => setConfirmDelete(true)}>
+              <Trash2 className="size-5" />
+              Delete playlist
+            </Button>
+          </div>
+        </SheetContent>
+      </Sheet>
       <BurnDialog open={burnOpen} trackIds={ordered.map((track) => track.id)} onOpenChange={setBurnOpen} />
       <ExtractDialog
         open={extractOpen}
@@ -194,6 +218,55 @@ export function PlaylistView({ id }: { id: string }) {
           if (report.errors[0]) useLibrary.setState({ error: report.errors[0] })
         }}
       />
+      <CoverPicker open={savedOpen} onOpenChange={setSavedOpen} onPick={(path) => void savePlaylist({ id, coverSource: path }).catch(showError)} />
+      <CoverPicker
+        open={backgroundOpen}
+        onOpenChange={setBackgroundOpen}
+        title="Playlist background"
+        includeDefault
+        onPick={(path) => {
+          const save = isBuiltinBackground(path)
+            ? savePlaylist({ id, clearBackground: true })
+            : savePlaylist({ id, backgroundSource: path })
+          void save.catch(showError)
+        }}
+      />
+      <ConfirmDialog
+        open={confirmCover}
+        title="Remove this icon?"
+        body="The playlist keeps its name, tracks, and background. Only the icon picture is cleared."
+        confirm="Remove icon"
+        onOpenChange={setConfirmCover}
+        onConfirm={() => {
+          setConfirmCover(false)
+          void savePlaylist({ id, clearCover: true }).catch(showError)
+        }}
+      />
+      <ConfirmDialog
+        open={confirmDelete}
+        title={`Delete ${playlist.name}?`}
+        body="The playlist is removed. The songs stay in the library."
+        confirm="Delete playlist"
+        onOpenChange={setConfirmDelete}
+        onConfirm={() => {
+          setConfirmDelete(false)
+          setSheetOpen(false)
+          void deletePlaylist(playlist.id).catch(showError)
+        }}
+      />
+      <ConfirmDialog
+        open={confirmTrack != null}
+        title={`Remove ${confirmTrack?.title ?? "this track"}?`}
+        body="It leaves this playlist. The song stays in the library."
+        confirm="Remove"
+        onOpenChange={(open) => { if (!open) setConfirmTrack(null) }}
+        onConfirm={() => {
+          if (!confirmTrack) return
+          const trackId = confirmTrack.id
+          setConfirmTrack(null)
+          void removeFromPlaylist(playlist.id, trackId).catch(showError)
+        }}
+      />
       <TrackBrowse
         tracks={ordered}
         currentId={currentId}
@@ -201,7 +274,7 @@ export function PlaylistView({ id }: { id: string }) {
         listingKey="playlist"
         onOpen={(visible, index) => void playTracks(visible, index, playlist.loopMode, playlist.id)}
         contextActions={(track) => [
-          { label: "Remove from playlist", icon: <Trash2 className="size-4" />, onSelect: () => void removeFromPlaylist(playlist.id, track.id) },
+          { label: "Remove from playlist", icon: <Trash2 className="size-4" />, onSelect: () => setConfirmTrack(track) },
         ]}
         empty={
           <div>
@@ -210,7 +283,7 @@ export function PlaylistView({ id }: { id: string }) {
           </div>
         }
         actions={(track) => (
-          <Button variant="ghost" size="icon" aria-label="Remove from playlist" onClick={() => void removeFromPlaylist(playlist.id, track.id)}>
+          <Button variant="ghost" size="icon" aria-label="Remove from playlist" onClick={() => setConfirmTrack(track)}>
             <Trash2 className="size-5" />
           </Button>
         )}

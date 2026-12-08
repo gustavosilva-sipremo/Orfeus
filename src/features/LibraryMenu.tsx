@@ -1,5 +1,5 @@
 import { open } from "@tauri-apps/plugin-dialog"
-import { Disc, Download, FolderOpen, Keyboard, Menu, Upload, Youtube } from "lucide-react"
+import { Check, Disc, Download, FolderOpen, FolderSync, Keyboard, Menu, Upload, X, Youtube } from "lucide-react"
 import { lazy, memo, Suspense, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -10,6 +10,7 @@ import { ReadDiscDialog } from "@/features/ReadDiscDialog"
 import * as api from "@/lib/api"
 import { readExportDir, writeExportDir, useExportDir } from "@/lib/export-dir"
 import { useSelection } from "@/lib/selection"
+import type { WatchedFolder } from "@/lib/types"
 import { message } from "@/lib/utils"
 import { useLibrary } from "@/stores/library"
 
@@ -50,6 +51,16 @@ export const LibraryMenu = memo(function LibraryMenu() {
   const [readOpen, setReadOpen] = useState(false)
   const [extractIds, setExtractIds] = useState<string[]>([])
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [watched, setWatched] = useState<WatchedFolder[]>([])
+
+  function refreshWatched() {
+    if (!api.desktop()) return
+    void api.listWatched().then(setWatched).catch(() => undefined)
+  }
+
+  useEffect(() => {
+    refreshWatched()
+  }, [])
 
   openFiles = () => {
     void chooseFiles()
@@ -90,6 +101,35 @@ export const LibraryMenu = memo(function LibraryMenu() {
     if (typeof picked !== "string") return
     setFolderOpen(false)
     await importPaths([picked], recursive, watch)
+    refreshWatched()
+  }
+
+  async function rescan() {
+    if (!api.desktop()) {
+      useLibrary.setState({ notice: "Folder rescan runs in the desktop app." })
+      return
+    }
+    const found = await api.rescanFolders()
+    await useLibrary.getState().refresh()
+    refreshWatched()
+    useLibrary.setState({
+      notice: found === 0 ? "No new tracks in the watched folders." : found === 1 ? "1 new track added from the watched folders." : `${found} new tracks added from the watched folders.`,
+    })
+  }
+
+  async function toggleSubfolders(folder: WatchedFolder) {
+    const recursiveNext = !folder.recursive
+    setWatched((current) => current.map((item) => (item.path === folder.path ? { ...item, recursive: recursiveNext } : item)))
+    await api.setWatchRecursive(folder.path, recursiveNext)
+    const name = folderName(folder.path)
+    useLibrary.setState({
+      notice: recursiveNext ? `${name} will include subfolders on the next rescan.` : `${name} will scan this folder only on the next rescan.`,
+    })
+  }
+
+  async function stopWatching(folder: WatchedFolder) {
+    await api.unwatchFolder(folder.path)
+    setWatched((current) => current.filter((item) => item.path !== folder.path))
   }
 
   async function chooseExportDir() {
@@ -103,7 +143,7 @@ export const LibraryMenu = memo(function LibraryMenu() {
 
   return (
     <>
-      <DropdownMenu>
+      <DropdownMenu onOpenChange={(open) => { if (open) refreshWatched() }}>
         <DropdownMenuTrigger asChild>
           <Button variant="outline" size="icon" className="shrink-0 border-white/10 bg-black/35 backdrop-blur-md hover:bg-black/55" aria-label="Menu">
             <Menu className="size-4" />
@@ -122,6 +162,34 @@ export const LibraryMenu = memo(function LibraryMenu() {
             <FolderOpen className="size-4" />
             Import a music folder
           </DropdownMenuItem>
+          {watched.length ? (
+            <DropdownMenuItem disabled={!api.desktop()} onSelect={() => void rescan().catch(showError)}>
+              <FolderSync className="size-4" />
+              Rescan folders
+            </DropdownMenuItem>
+          ) : null}
+          {watched.map((folder) => {
+            const name = folderName(folder.path)
+            return (
+              <DropdownMenuItem
+                key={folder.path}
+                title={folder.path}
+                onSelect={(event) => {
+                  event.preventDefault()
+                  void toggleSubfolders(folder).catch(showError)
+                }}
+              >
+                <Check className={`size-4 ${folder.recursive ? "" : "opacity-0"}`} />
+                <span className="min-w-0 truncate">{name} · subfolders</span>
+              </DropdownMenuItem>
+            )
+          })}
+          {watched.map((folder) => (
+            <DropdownMenuItem key={`stop-${folder.path}`} title={folder.path} onSelect={() => void stopWatching(folder).catch(showError)}>
+              <X className="size-4" />
+              <span className="min-w-0 truncate">Stop watching {folderName(folder.path)}</span>
+            </DropdownMenuItem>
+          ))}
           <DropdownMenuItem onSelect={() => void chooseExportDir().catch(showError)}>
             <FolderOpen className="size-4" />
             {exportDir || readExportDir() ? "Change export folder" : "Choose export folder"}
@@ -196,3 +264,8 @@ export const LibraryMenu = memo(function LibraryMenu() {
     </>
   )
 })
+
+function folderName(path: string) {
+  const parts = path.split(/[/\\]/).filter(Boolean)
+  return parts[parts.length - 1] || path
+}

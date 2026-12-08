@@ -85,6 +85,7 @@ pub fn run() {
             library::list_watched,
             library::rescan_folders,
             library::unwatch_folder,
+            library::set_watch_recursive,
             library::update_track,
             library::reorder_tracks,
             library::read_image,

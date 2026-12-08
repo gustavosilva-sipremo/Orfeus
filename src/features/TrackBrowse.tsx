@@ -1,4 +1,4 @@
-import { LayoutGrid, List } from "lucide-react"
+import { ChevronUp, LayoutGrid, List } from "lucide-react"
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react"
 import { Cover } from "@/components/Cover"
 import { Pager } from "@/components/Pager"
@@ -17,10 +17,16 @@ const legacyKey = "orfeus-listing"
 const selectClass = "h-11 cursor-pointer rounded-md border border-white/10 bg-black px-3 text-base text-foreground [color-scheme:dark] [&>option]:bg-black [&>option]:text-foreground"
 const newTag = "mr-2 text-xs font-semibold tracking-[0.14em] text-amber-200 uppercase drop-shadow-[0_0_8px_rgba(252,211,77,0.95)]"
 
-function readChrome(listingKey: string): { mode: Mode; size: number; filter: Filter; sort: Sort } {
+const toolsEvent = "orfeus-listing-tools"
+
+function storageKey(listingKey: string) {
+  return `orfeus-listing-${listingKey}`
+}
+
+function readChrome(listingKey: string): { mode: Mode; size: number; filter: Filter; sort: Sort; tools: boolean } {
   try {
     const stored = localStorage.getItem(`orfeus-listing-${listingKey}`) ?? (listingKey === "library" ? localStorage.getItem(legacyKey) : null)
-    const raw = JSON.parse(stored ?? "") as { mode?: string; size?: number; filter?: Filter; sort?: Sort }
+    const raw = JSON.parse(stored ?? "") as { mode?: string; size?: number; filter?: Filter; sort?: Sort; tools?: boolean }
     const filter = raw.filter === "lyrics" || raw.filter === "cover" || raw.filter === "missing" ? raw.filter : "all"
     const sort = raw.sort === "manual" || raw.sort === "artist" || raw.sort === "album" || raw.sort === "duration" || raw.sort === "added" || raw.sort === "size" ? raw.sort : "title"
     return {
@@ -28,10 +34,48 @@ function readChrome(listingKey: string): { mode: Mode; size: number; filter: Fil
       size: typeof raw.size === "number" ? Math.min(100, Math.max(0, raw.size)) : 42,
       filter,
       sort,
+      tools: raw.tools !== false,
     }
   } catch {
-    return { mode: "list", size: 42, filter: "all", sort: "title" }
+    return { mode: "list", size: 42, filter: "all", sort: "title", tools: true }
   }
+}
+
+function publishTools(listingKey: string, open: boolean) {
+  const chrome = readChrome(listingKey)
+  localStorage.setItem(storageKey(listingKey), JSON.stringify({ ...chrome, tools: open }))
+  window.dispatchEvent(new CustomEvent(toolsEvent, { detail: listingKey }))
+}
+
+export function useToolsOpen(listingKey: string) {
+  const [open, setOpen] = useState(() => readChrome(listingKey).tools)
+  useEffect(() => {
+    const sync = (event: Event) => {
+      if ((event as CustomEvent<string>).detail !== listingKey) return
+      setOpen(readChrome(listingKey).tools)
+    }
+    window.addEventListener(toolsEvent, sync)
+    return () => window.removeEventListener(toolsEvent, sync)
+  }, [listingKey])
+  return [open, (next: boolean) => publishTools(listingKey, next)] as const
+}
+
+const cornerButton = "shrink-0 border-white/10 bg-black/35 backdrop-blur-md hover:bg-black/55"
+
+export function ListingToolsButton({ listingKey }: { listingKey: string }) {
+  const [open, setOpen] = useToolsOpen(listingKey)
+  return (
+    <Button
+      variant="outline"
+      size="icon"
+      className={cornerButton}
+      aria-expanded={open}
+      aria-label={open ? "Hide search and filters" : "Show search and filters"}
+      onClick={() => setOpen(!open)}
+    >
+      <ChevronUp className={`size-4 transition-transform duration-200 ease-in-out ${open ? "" : "rotate-180"}`} />
+    </Button>
+  )
 }
 
 export function TrackBrowse({
@@ -66,10 +110,11 @@ export function TrackBrowse({
   const [menu, setMenu] = useState<{ track: Track; x: number; y: number } | null>(null)
   const [filter, setFilter] = useState<Filter>(chrome.filter)
   const [sort, setSort] = useState<Sort>(chrome.sort === "manual" && !manualSort ? "title" : manualSort && chrome.sort === "title" && !localStorage.getItem(`orfeus-listing-${listingKey}`) ? "manual" : chrome.sort)
+  const [toolsOpen] = useToolsOpen(listingKey)
 
   useEffect(() => {
-    localStorage.setItem(`orfeus-listing-${listingKey}`, JSON.stringify({ mode, size, filter, sort }))
-  }, [filter, listingKey, mode, size, sort])
+    localStorage.setItem(`orfeus-listing-${listingKey}`, JSON.stringify({ mode, size, filter, sort, tools: toolsOpen }))
+  }, [filter, listingKey, mode, size, sort, toolsOpen])
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase()
@@ -147,7 +192,9 @@ export function TrackBrowse({
 
   return (
     <div ref={rootRef} className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center gap-2 px-6 pb-3">
+      <div className={`tools-collapse ${toolsOpen ? "is-open" : ""}`}>
+        <div className="tools-collapse-inner" inert={toolsOpen ? undefined : true}>
+          <div className="flex flex-wrap items-center gap-2 px-4 pb-3 sm:px-6">
         <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search" aria-label="Search tracks" maxLength={80} className="w-44" />
         <select value={filter} onChange={(event) => setFilter(event.target.value as Filter)} aria-label="Filter" className={selectClass}>
           <option value="all">All</option>
@@ -186,11 +233,13 @@ export function TrackBrowse({
             All
           </label>
         ) : null}
+          </div>
+        </div>
       </div>
       {visible.length === 0 ? (
         <div className="flex flex-1 items-center justify-center px-6 text-center">{empty ?? <p className="text-base text-muted-foreground">No tracks match this filter.</p>}</div>
       ) : mode === "list" ? (
-        <ul ref={setScroller} data-wheel-scroll="" className="min-h-0 flex-1 space-y-1 overflow-auto px-4 pt-4 pb-4">
+        <ul ref={setScroller} data-wheel-scroll="" className={`min-h-0 flex-1 space-y-1 overflow-auto px-4 pb-4 ${toolsOpen ? "pt-4" : "pt-1"}`}>
           {pageTracks.map((track, offset) => {
             const index = pageStart + offset
             return (
@@ -236,7 +285,7 @@ export function TrackBrowse({
           })}
         </ul>
       ) : (
-        <ul ref={setScroller} data-wheel-scroll="" className="min-h-0 flex-1 overflow-auto px-4 pt-4 pb-4" style={{ display: "grid", gap: 12, gridTemplateColumns: `repeat(auto-fill, minmax(${card}px, 1fr))`, alignContent: "start" }}>
+        <ul ref={setScroller} data-wheel-scroll="" className={`min-h-0 flex-1 overflow-auto px-4 pb-4 ${toolsOpen ? "pt-4" : "pt-1"}`} style={{ display: "grid", gap: 12, gridTemplateColumns: `repeat(auto-fill, minmax(${card}px, 1fr))`, alignContent: "start" }}>
           {pageTracks.map((track, offset) => {
             const index = pageStart + offset
             return (

@@ -268,8 +268,24 @@
   transition: opacity 0.5s ease;
 }
 
+.tools-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 240ms ease-in-out;
+}
+
+.tools-collapse.is-open {
+  grid-template-rows: 1fr;
+}
+
+.tools-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .backdrop-fade {
+  .backdrop-fade,
+  .tools-collapse {
     transition: none;
   }
 }

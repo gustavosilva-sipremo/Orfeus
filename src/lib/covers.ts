@@ -1,4 +1,4 @@
-import { writeBackground } from "@/lib/appearance"
+import { writeBackground, appIconPath } from "@/lib/appearance"
 import * as api from "@/lib/api"
 
 const imageExt = /\.(png|jpe?g|webp|gif|avif)$/i
@@ -47,6 +47,22 @@ export async function stageImageFile(file: File) {
     throw new Error("Cover art is saved in the desktop app.")
   }
   return api.stageCover(bytes)
+}
+
+export async function stageAppIcon() {
+  if (!api.desktop()) return appIconPath
+  const image = new Image()
+  image.src = appIconPath
+  await image.decode()
+  const canvas = document.createElement("canvas")
+  canvas.width = 512
+  canvas.height = 512
+  const ctx = canvas.getContext("2d")
+  if (!ctx) throw new Error("The app icon could not be saved.")
+  ctx.drawImage(image, 0, 0, 512, 512)
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"))
+  if (!blob) throw new Error("The app icon could not be saved.")
+  return stageImageFile(new File([blob], "orfeus.png", { type: "image/png" }))
 }
 
 export function imageFileFromList(files: FileList | File[] | null | undefined) {

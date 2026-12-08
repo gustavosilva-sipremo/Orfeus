@@ -3,6 +3,7 @@ import { localCoverUrl } from "@/lib/media"
 
 export const builtinBackgroundId = "builtin:rubens"
 export const builtinBackground = "/images/Orpheus_and_Eurydice_by_Peter_Paul_Rubens.jpg"
+export const appIconPath = "/favicon.svg"
 
 const backgroundKey = "orfeus-background"
 const favoritesKey = "orfeus-image-favorites"
@@ -21,12 +22,20 @@ export function isBuiltinBackground(path: string | null | undefined) {
   return !path || path === builtinBackgroundId
 }
 
-export function imageSource(path: string | null | undefined) {
-  if (isBuiltinBackground(path)) return builtinBackground
-  if (!path) return builtinBackground
-  if (path.startsWith("data:") || path.startsWith("blob:") || path.startsWith("http://") || path.startsWith("https://") || path.startsWith("asset:")) return path
+export function isAppIcon(path: string | null | undefined) {
+  return path === appIconPath
+}
+
+export function publicAsset(path: string | null | undefined) {
+  if (!path) return null
+  if (path === builtinBackgroundId) return builtinBackground
   if (path.startsWith("/images/") || path.startsWith("/favicon")) return path
-  return localCoverUrl(path) || builtinBackground
+  return null
+}
+
+export function imageSource(path: string | null | undefined) {
+  if (!path) return builtinBackground
+  return publicAsset(path) || (path.startsWith("data:") || path.startsWith("blob:") || path.startsWith("http://") || path.startsWith("https://") || path.startsWith("asset:") ? path : null) || localCoverUrl(path) || builtinBackground
 }
 
 export function readFavorites() {

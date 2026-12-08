@@ -1,14 +1,15 @@
-import { Download, FolderSync, ListPlus, MoreHorizontal, Music, Pencil, SlidersHorizontal, Trash2 } from "lucide-react"
+import { Download, ListPlus, MoreHorizontal, Music, Pencil, SlidersHorizontal, Trash2 } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { Button } from "@/components/ui/button"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Slider } from "@/components/ui/slider"
 import { LibraryMenu, requestExport, requestFileImport, requestFolderImport } from "@/features/LibraryMenu"
-import { TrackBrowse } from "@/features/TrackBrowse"
+import { TrackBrowse, ListingToolsButton } from "@/features/TrackBrowse"
 import * as api from "@/lib/api"
 import { useExportDir } from "@/lib/export-dir"
-import type { Track, WatchedFolder } from "@/lib/types"
+import type { Track } from "@/lib/types"
 import { tally } from "@/lib/format"
 import { useSectionReady } from "@/lib/section"
 import { setSelection, useSelection } from "@/lib/selection"
@@ -34,16 +35,11 @@ export function LibraryView() {
   const selected = useSelection()
   const exportDir = useExportDir()
   const [addId, setAddId] = useState<string | null>(null)
-  const [watched, setWatched] = useState<WatchedFolder[]>([])
   const [volumeTrack, setVolumeTrack] = useState<Track | null>(null)
+  const [trashTrack, setTrashTrack] = useState<Track | null>(null)
   useEffect(() => {
     setSelection([])
   }, [shelfId])
-
-  useEffect(() => {
-    if (!api.desktop()) return
-    void api.listWatched().then(setWatched).catch(() => undefined)
-  }, [ready, tracks.length])
 
   async function saveGain(track: Track, gain: number) {
     await useLibrary.getState().updateTrack({
@@ -58,18 +54,6 @@ export function LibraryView() {
     setVolumeTrack((current) => (current?.id === track.id ? { ...current, gain } : current))
   }
 
-  async function rescan() {
-    if (!api.desktop()) {
-      useLibrary.setState({ notice: "Folder rescan runs in the desktop app." })
-      return
-    }
-    const found = await api.rescanFolders()
-    await useLibrary.getState().refresh()
-    useLibrary.setState({
-      notice: found === 0 ? "No new tracks in the watched folders." : found === 1 ? "1 new track added from the watched folders." : `${found} new tracks added from the watched folders.`,
-    })
-  }
-
   function playVisible(visible: Track[], index: number) {
     if (!visible[index]) return
     void playTracks(visible, index, "off", null)
@@ -81,28 +65,18 @@ export function LibraryView() {
 
   return (
     <section className="flex h-full min-h-0 flex-col">
-      <header className="flex flex-wrap items-center gap-2 px-4 py-3 sm:px-6 sm:py-4">
+      <header className="flex items-start gap-2 px-4 py-3 sm:px-6 sm:py-4">
         <div className="mr-auto min-w-0">
           <h2 className="serif truncate text-2xl sm:text-3xl">{shelfName}</h2>
           <p className="text-base text-muted-foreground">{ready ? `${tracks.length} tracks · ${tally(tracks)}` : "Opening the library…"}</p>
         </div>
+        <ListingToolsButton listingKey="library" />
         <LibraryMenu />
       </header>
       {exportDir ? (
         <div className="flex flex-wrap items-center gap-2 px-4 pb-2 text-sm text-muted-foreground sm:px-6">
           <span className="min-w-0 truncate">Saving to {exportDir}</span>
           <Button variant="ghost" size="sm" onClick={() => void api.revealPath(exportDir).catch(showError)}>Open folder</Button>
-        </div>
-      ) : null}
-      {watched.length ? (
-        <div className="flex flex-wrap items-center gap-2 px-6 pb-3 text-sm text-muted-foreground">
-          <Button variant="ghost" size="sm" onClick={() => void rescan().catch(showError)}>Rescan folders</Button>
-          <FolderSync className="size-4" />
-          {watched.map((folder) => (
-            <button key={folder.path} type="button" className="cursor-pointer rounded-full border border-white/15 px-3 py-1 hover:bg-white/10" onClick={() => void api.unwatchFolder(folder.path).then(() => setWatched((current) => current.filter((item) => item.path !== folder.path))).catch(showError)}>
-              {folder.path.split("/").pop()} · {folder.recursive ? "including subfolders" : "this folder only"} · stop
-            </button>
-          ))}
         </div>
       ) : null}
       {!ready ? null : tracks.length === 0 ? (
@@ -119,7 +93,7 @@ export function LibraryView() {
             { label: "Track volume", icon: <SlidersHorizontal className="size-4" />, onSelect: () => setVolumeTrack(track) },
             { label: "Add to playlist", icon: <ListPlus className="size-4" />, onSelect: () => setAddId(track.id) },
             { label: "Export", icon: <Download className="size-4" />, onSelect: () => requestExport([track.id]) },
-            { label: "Move to Trash", icon: <Trash2 className="size-4" />, onSelect: () => void deleteTrack(track.id).catch(showError) },
+            { label: "Move to Trash", icon: <Trash2 className="size-4" />, onSelect: () => setTrashTrack(track) },
           ]}
           actions={(track) => (
             <>
@@ -131,7 +105,7 @@ export function LibraryView() {
                 onChange={() => toggle(track.id)}
                 aria-label={`Select ${track.title}`}
               />
-              <TrackMenu track={track} onEdit={() => setEditingId(track.id)} onAdd={() => setAddId(track.id)} onVolume={() => setVolumeTrack(track)} onExport={() => requestExport([track.id])} onDelete={() => void deleteTrack(track.id).catch(showError)} />
+              <TrackMenu track={track} onEdit={() => setEditingId(track.id)} onAdd={() => setAddId(track.id)} onVolume={() => setVolumeTrack(track)} onExport={() => requestExport([track.id])} onDelete={() => setTrashTrack(track)} />
             </>
           )}
           empty={<EmptyLibrary filtered onFiles={() => requestFileImport()} onFolder={() => requestFolderImport()} />}
@@ -185,6 +159,19 @@ export function LibraryView() {
           </div>
         </DialogContent>
       </Dialog>
+      <ConfirmDialog
+        open={trashTrack != null}
+        title={`Move ${trashTrack?.title ?? "this track"} to Trash?`}
+        body="You can restore it later. The file stays on disk until you delete it from Trash."
+        confirm="Move to Trash"
+        onOpenChange={(open) => { if (!open) setTrashTrack(null) }}
+        onConfirm={() => {
+          if (!trashTrack) return
+          const id = trashTrack.id
+          setTrashTrack(null)
+          void deleteTrack(id).catch(showError)
+        }}
+      />
     </section>
   )
 }

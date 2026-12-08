@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type DragEvent } from "react"
 import { Cover } from "@/components/Cover"
 import { CubeLoader } from "@/components/kit/CubeLoader"
 import { Button } from "@/components/ui/button"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
@@ -47,6 +48,8 @@ export function EditorSheet() {
   const [localError, setLocalError] = useState<string | null>(null)
   const [coverDropping, setCoverDropping] = useState(false)
   const [savedOpen, setSavedOpen] = useState(false)
+  const [confirmClear, setConfirmClear] = useState(false)
+  const [confirmAlt, setConfirmAlt] = useState<string | null>(null)
   const playingId = usePlayer((state) => state.trackId)
   const loadedId = useRef<string | null>(null)
 
@@ -243,9 +246,34 @@ export function EditorSheet() {
             <div className="flex flex-wrap justify-center gap-2">
               <Button variant="outline" size="sm" onClick={() => void chooseCover()}>File</Button>
               <Button variant="outline" size="sm" onClick={() => setSavedOpen(true)}>Saved</Button>
-              <Button variant="ghost" size="sm" onClick={() => { setClearCover(true); setCoverSource(null) }}>Remove</Button>
+              <Button variant="ghost" size="sm" disabled={!preview} onClick={() => setConfirmClear(true)}>Remove</Button>
             </div>
           </section>
+          <ConfirmDialog
+            open={confirmClear}
+            title="Remove this cover?"
+            body="The picture leaves this track when you save. The audio file stays where it is."
+            confirm="Remove cover"
+            onOpenChange={setConfirmClear}
+            onConfirm={() => {
+              setClearCover(true)
+              setCoverSource(null)
+              setConfirmClear(false)
+            }}
+          />
+          <ConfirmDialog
+            open={confirmAlt != null}
+            title={`Remove ${confirmAlt ?? "this version"}?`}
+            body="This lyric version leaves the track when you save."
+            confirm="Remove version"
+            onOpenChange={(open) => { if (!open) setConfirmAlt(null) }}
+            onConfirm={() => {
+              if (!confirmAlt) return
+              const label = confirmAlt
+              setConfirmAlt(null)
+              setLyricAlts((current) => current.filter((alt) => alt.label !== label))
+            }}
+          />
           <CoverPicker
             open={savedOpen}
             onOpenChange={setSavedOpen}
@@ -359,7 +387,7 @@ export function EditorSheet() {
                     <span className="truncate text-sm">{item.label}</span>
                     <span className="flex gap-2">
                       <Button size="sm" variant="outline" onClick={() => { setLyrics(item.lyrics); setSyncedLyrics(item.syncedLyrics) }}>Use</Button>
-                      <Button size="sm" variant="ghost" onClick={() => setLyricAlts((current) => current.filter((alt) => alt.label !== item.label))}>Remove</Button>
+                      <Button size="sm" variant="ghost" onClick={() => setConfirmAlt(item.label)}>Remove</Button>
                     </span>
                   </li>
                 ))}

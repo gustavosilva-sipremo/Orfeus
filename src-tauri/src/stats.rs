@@ -37,6 +37,13 @@ fn save_listen(conn: &Connection, input: &RecordListen) -> Result<i64, String> {
             )
             .map_err(|err| err.to_string())?;
         if updated == 1 {
+            if let Some(cover) = input.cover_path.as_deref().map(str::trim).filter(|cover| !cover.is_empty()) {
+                conn.execute(
+                    "UPDATE plays SET cover_path = ?1 WHERE id = ?2 AND track_id = ?3 AND (cover_path IS NULL OR cover_path = '')",
+                    params![cover, play_id, track_id],
+                )
+                .map_err(|err| err.to_string())?;
+            }
             return Ok(play_id);
         }
     }
@@ -72,10 +79,11 @@ pub fn clear_all_listens(state: State<AppState>) -> Result<(), String> {
 fn query_listens(conn: &Connection, from: i64, to: i64) -> Result<Vec<ListenDto>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, track_id, title, artist, cover_path, played_at, seconds
-             FROM plays
-             WHERE played_at >= ?1 AND played_at < ?2
-             ORDER BY played_at DESC
+            "SELECT p.id, p.track_id, p.title, p.artist, COALESCE(NULLIF(t.cover_path, ''), NULLIF(p.cover_path, '')), p.played_at, p.seconds
+             FROM plays p
+             LEFT JOIN tracks t ON t.id = p.track_id
+             WHERE p.played_at >= ?1 AND p.played_at < ?2
+             ORDER BY p.played_at DESC
              LIMIT 2000",
         )
         .map_err(|err| err.to_string())?;

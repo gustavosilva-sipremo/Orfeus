@@ -62,6 +62,9 @@ pub fn list_covers(state: State<AppState>) -> Result<Vec<CoverDto>, String> {
 
 #[tauri::command]
 pub fn delete_cover(state: State<AppState>, path: String) -> Result<(), String> {
+    if protected_cover(&path) {
+        return Err("The default background and the app icon stay in the app.".into());
+    }
     let conn = state.db.lock().map_err(|err| err.to_string())?;
     let playing = state.audio.current_track_id();
     forget_cover(&conn, &state.data_dir, &path)?;
@@ -276,6 +279,21 @@ pub fn unwatch_folder(state: State<AppState>, path: String) -> Result<(), String
     let conn = state.db.lock().map_err(|err| err.to_string())?;
     conn.execute("DELETE FROM watched_folders WHERE path = ?1", [path])
         .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_watch_recursive(state: State<AppState>, path: String, recursive: bool) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|err| err.to_string())?;
+    let changed = conn
+        .execute(
+            "UPDATE watched_folders SET recursive = ?1 WHERE path = ?2",
+            params![i64::from(recursive), path],
+        )
+        .map_err(|err| err.to_string())?;
+    if changed == 0 {
+        return Err("That folder is no longer watched.".into());
+    }
     Ok(())
 }
 
@@ -1697,7 +1715,18 @@ fn is_saved_image_name(path: &Path) -> bool {
     )
 }
 
+fn protected_cover(path: &str) -> bool {
+    let normalized = path.replace('\\', "/");
+    normalized == "builtin:rubens"
+        || normalized == "/favicon.svg"
+        || normalized.ends_with("/favicon.svg")
+        || normalized.ends_with("Orpheus_and_Eurydice_by_Peter_Paul_Rubens.jpg")
+}
+
 fn forget_cover(conn: &Connection, data_dir: &Path, path: &str) -> Result<(), String> {
+    if protected_cover(path) {
+        return Err("The default background and the app icon stay in the app.".into());
+    }
     let file = local_cover_file(data_dir, path)?;
     let stored = file.to_string_lossy().to_string();
     conn.execute(
@@ -1797,6 +1826,9 @@ fn drop_owned_copies(dir: &Path, id: &str, keep: Option<&Path>) {
 }
 
 fn release_cover(conn: &Connection, data_dir: &Path, path: &str) {
+    if protected_cover(path) {
+        return;
+    }
     let tracks: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM tracks WHERE cover_path = ?1",
@@ -2071,6 +2103,27 @@ mod tests {
         assert_eq!(covers[0].uses, 0);
         assert_eq!(covers[0].label, "Saved image");
         assert!(image.is_file());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_default_background_and_app_icon_cannot_be_deleted() {
+        let root = std::env::temp_dir().join(format!("orfeus-protected-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(root.join("covers")).unwrap();
+        let conn = crate::db::open(&root.join("library.db")).unwrap();
+        for path in [
+            "builtin:rubens",
+            "/favicon.svg",
+            "/images/Orpheus_and_Eurydice_by_Peter_Paul_Rubens.jpg",
+        ] {
+            let err = forget_cover(&conn, &root, path).unwrap_err();
+            assert!(err.contains("stay in the app"), "{path}: {err}");
+        }
+        let painting = root.join("covers").join("Orpheus_and_Eurydice_by_Peter_Paul_Rubens.jpg");
+        fs::write(&painting, b"\xFF\xD8\xFF\x00painting").unwrap();
+        let err = forget_cover(&conn, &root, &painting.to_string_lossy()).unwrap_err();
+        assert!(err.contains("stay in the app"));
+        assert!(painting.is_file());
         let _ = fs::remove_dir_all(root);
     }
 }

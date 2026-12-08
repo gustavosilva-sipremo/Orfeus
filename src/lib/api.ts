@@ -63,6 +63,10 @@ export function unwatchFolder(path: string) {
   return call<void>("unwatch_folder", { path })
 }
 
+export function setWatchRecursive(path: string, recursive: boolean) {
+  return call<void>("set_watch_recursive", { path, recursive })
+}
+
 export function rescanFolders() {
   return call<number>("rescan_folders")
 }
