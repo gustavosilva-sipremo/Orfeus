@@ -188,6 +188,7 @@ function LyricsPanel() {
 function LyricStage({ trackId }: { trackId: string }) {
   const track = useLibrary((state) => state.tracks.find((item) => item.id === trackId))
   const position = usePlayer((state) => state.position)
+  const duration = usePlayer((state) => state.duration)
   const updateTrack = useLibrary((state) => state.updateTrack)
   const [synced, setSynced] = useState(false)
   const [offset, setOffset] = useState(0)
@@ -210,6 +211,16 @@ function LyricStage({ trackId }: { trackId: string }) {
 
   const lines = parseLyrics(draft, plain)
   const current = synced ? activeLine(lines, position, offset) : -1
+  const firstStamp = lines.find((line) => line.time != null)?.time ?? 0
+  const beginAt = Math.max(0, firstStamp - offset)
+  const latest = Math.max(duration || 0, firstStamp, beginAt, 30)
+
+  function setBegin(next: number) {
+    const value = Math.min(latest, Math.max(0, next))
+    const nextOffset = firstStamp - value
+    setOffset(nextOffset)
+    localStorage.setItem(offsetKey(trackId), String(nextOffset))
+  }
 
   useEffect(() => {
     const scroller = scrollerRef.current
@@ -246,12 +257,12 @@ function LyricStage({ trackId }: { trackId: string }) {
 
   async function bakeOffset() {
     if (!draft.trim()) return
-    const next = shiftLrc(draft, offset)
+    const next = shiftLrc(draft, -offset)
     localStorage.setItem(offsetKey(trackId), "0")
     setOffset(0)
     try {
       await saveLyrics(next)
-      setNote("The offset is now part of the timed lyrics.")
+      setNote("The lyrics now start at this time.")
     } catch (error) {
       setNote(message(error))
     }
@@ -287,20 +298,18 @@ function LyricStage({ trackId }: { trackId: string }) {
           </select>
         ) : null}
       </div>
-      {synced ? (
+      {synced && lines.some((line) => line.time != null) ? (
         <div className="mt-3 space-y-2">
           <label className="flex items-center gap-3 text-sm text-muted-foreground">
-            <span className="w-24 shrink-0 tabular-nums">Offset {offset > 0 ? "+" : ""}{offset.toFixed(1)}s</span>
-            <Slider min={-8} max={8} step={0.1} value={[offset]} onValueChange={([value]) => {
-              const next = value ?? 0
-              setOffset(next)
-              localStorage.setItem(offsetKey(trackId), String(next))
-            }} aria-label="Lyric sync offset" />
+            <span className="w-36 shrink-0 tabular-nums">Begin at {formatClock(beginAt)}</span>
+            <Slider min={0} max={latest} step={0.1} value={[beginAt]} onValueChange={([value]) => setBegin(value ?? 0)} aria-label="When the lyrics start moving" />
           </label>
           <div className="flex flex-wrap items-center gap-2">
-            <p className="text-sm text-muted-foreground">Tap a line while it plays to stamp that moment.</p>
+            <Button variant="outline" size="sm" className="bg-[#101010] text-white hover:bg-[#1c1c1c]" onClick={() => setBegin(beginAt - 0.5)}>Earlier</Button>
+            <Button variant="outline" size="sm" className="bg-[#101010] text-white hover:bg-[#1c1c1c]" onClick={() => setBegin(beginAt + 0.5)}>Later</Button>
+            <p className="text-sm text-muted-foreground">Moves every line together.</p>
             {version === "main" && draft.includes("[") ? (
-              <Button size="sm" className="bg-[#1c1c1c] text-white hover:bg-[#2a2a2a]" onClick={() => void bakeOffset()}>Bake offset</Button>
+              <Button size="sm" className="bg-[#1c1c1c] text-white hover:bg-[#2a2a2a]" onClick={() => void bakeOffset()}>Save this timing</Button>
             ) : null}
           </div>
         </div>
