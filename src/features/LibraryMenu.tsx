@@ -1,5 +1,5 @@
 import { open } from "@tauri-apps/plugin-dialog"
-import { Check, Disc, Download, FolderOpen, FolderSync, Keyboard, ListPlus, Menu, Upload, X, Youtube } from "lucide-react"
+import { Check, Disc, Download, FolderOpen, FolderSync, Keyboard, ListPlus, Menu, Upload, X } from "lucide-react"
 import { lazy, memo, Suspense, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -151,8 +151,8 @@ export const LibraryMenu = memo(function LibraryMenu({ onAddToPlaylist }: { onAd
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" side="top">
           <DropdownMenuItem onSelect={() => setYoutubeOpen(true)}>
-            <Youtube className="size-4" />
-            YouTube
+            <Download className="size-4" />
+            Downloads
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => void chooseFiles().catch(showError)}>
             <Upload className="size-4" />

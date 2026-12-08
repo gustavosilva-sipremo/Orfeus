@@ -62,7 +62,7 @@ Function ToolsPageCreate
   ${If} $ToolsDialog == error
     Abort
   ${EndIf}
-  ${NSD_CreateLabel} 0 0 100% 36u "Music playback needs WebView2, which this setup downloads if it is missing. YouTube import needs Python and FFmpeg on PATH. Burning a CD or DVD needs xorriso."
+  ${NSD_CreateLabel} 0 0 100% 36u "Music playback needs WebView2, which this setup downloads if it is missing. Downloads (YouTube/Spotify) need Python and FFmpeg on PATH. Burning a CD or DVD needs xorriso."
   Pop $0
   ${If} $PythonMissing == 1
     ${NSD_CreateCheckbox} 0 40u 100% 14u "Install Python and add it to PATH"

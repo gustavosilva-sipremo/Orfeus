@@ -24,8 +24,17 @@ export function offerCoverDrop(path: string) {
   return true
 }
 
+export async function keepCover(source: string) {
+  return api.keepImage(source)
+}
+
+export async function keepCoverFile(file: File) {
+  const staged = await stageImageFile(file)
+  return keepCover(staged)
+}
+
 export async function keepBackground(source: string) {
-  const stored = await api.keepImage(source)
+  const stored = await keepCover(source)
   writeBackground(stored)
   return stored
 }

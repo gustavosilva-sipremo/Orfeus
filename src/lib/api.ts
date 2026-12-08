@@ -314,6 +314,10 @@ export function stop() {
   return call<void>("stop")
 }
 
+export function setSpectrumEnabled(enabled: boolean) {
+  return call<void>("set_spectrum_enabled", { enabled })
+}
+
 export function next() {
   return call<void>("next")
 }

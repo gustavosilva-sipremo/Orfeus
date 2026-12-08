@@ -1,6 +1,5 @@
 @import "@fontsource/inter/latin-400.css";
 @import "@fontsource/inter/latin-400-italic.css";
-@import "@fontsource/inter/latin-500.css";
 @import "@fontsource/inter/latin-600.css";
 @import "tailwindcss";
 
@@ -248,7 +247,7 @@
 }
 
 .backdrop-stage {
-  background: #000 url("/images/Orpheus_and_Eurydice_by_Peter_Paul_Rubens.jpg") center / cover no-repeat;
+  background: #000 url("/images/Orpheus_and_Eurydice_by_Peter_Paul_Rubens.webp") center / cover no-repeat;
 }
 
 .track-row {

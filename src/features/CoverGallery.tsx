@@ -1,17 +1,16 @@
 import { ChevronLeft, ChevronRight, Star, Trash2, X } from "lucide-react"
-import { useEffect, useMemo, useState, type CSSProperties, type DragEvent } from "react"
-import { FittedImage } from "@/components/Cover"
+import { useEffect, useMemo, useState, type DragEvent } from "react"
+import { Cover } from "@/components/Cover"
 import { Pager } from "@/components/Pager"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import * as api from "@/lib/api"
-import { appIconPath, builtinBackgroundId, forgetFavorite, isAppIcon, isBuiltinBackground, publicAsset, toggleFavorite, useAppearance, writeBackground } from "@/lib/appearance"
+import { appIconPath, builtinBackgroundId, forgetFavorite, isAppIcon, isBuiltinBackground, toggleFavorite, useAppearance, writeBackground } from "@/lib/appearance"
 import { ImageAdjuster } from "@/features/ImageAdjuster"
-import { imageFileFromList, isImagePath, keepBackground, keepBackgroundFile, watchCoverDrop } from "@/lib/covers"
-import { loadCover, localCoverUrl } from "@/lib/media"
+import { imageFileFromList, isImagePath, keepBackground, keepCover, keepCoverFile, watchCoverDrop } from "@/lib/covers"
 import type { SavedCover } from "@/lib/types"
 import { useSectionReady } from "@/lib/section"
-import { cn, message } from "@/lib/utils"
+import { message } from "@/lib/utils"
 import { useLibrary } from "@/stores/library"
 
 const builtinCover: SavedCover = {
@@ -104,7 +103,12 @@ export function CoverGallery() {
   useEffect(() => {
     return watchCoverDrop((path) => {
       if (!isImagePath(path)) return
-      void keepBackground(path).then(remember).catch((error: unknown) => useLibrary.setState({ error: message(error) }))
+      void keepCover(path)
+        .then((stored) => {
+          remember(stored)
+          useLibrary.setState({ notice: "That picture was saved with the covers." })
+        })
+        .catch((error: unknown) => useLibrary.setState({ error: message(error) }))
     })
   }, [])
 
@@ -113,7 +117,12 @@ export function CoverGallery() {
     setDragging(false)
     const file = imageFileFromList(event.dataTransfer.files)
     if (!file) return
-    void keepBackgroundFile(file).then(remember).catch((error: unknown) => useLibrary.setState({ error: message(error) }))
+    void keepCoverFile(file)
+      .then((stored) => {
+        remember(stored)
+        useLibrary.setState({ notice: "That picture was saved with the covers." })
+      })
+      .catch((error: unknown) => useLibrary.setState({ error: message(error) }))
   }
 
   const current = viewing == null ? null : shown[viewing]
@@ -168,7 +177,7 @@ export function CoverGallery() {
           <div>
             <h2 className="serif text-2xl sm:text-3xl">Covers</h2>
             <p className="text-base text-muted-foreground">
-              {ready ? "Drop or paste a picture to save a copy and use it as the background. The painting stays." : "Opening the gallery…"}
+              {ready ? "Drop or paste a picture to save a copy with the covers. Open it to use as the background." : "Opening the gallery…"}
             </p>
           </div>
           <select
@@ -206,7 +215,7 @@ export function CoverGallery() {
                   <Star className={`size-4 ${favorite ? "fill-amber-200 text-amber-200" : ""}`} />
                 </button>
                 <button type="button" className="w-full cursor-pointer text-left" onClick={() => setViewing(index)}>
-                  <LocalCover path={cover.path} className="aspect-square w-full rounded-xl" />
+                  <Cover path={cover.path} className="aspect-square w-full rounded-xl" />
                   <span className="mt-2 block truncate px-1 text-sm">{cover.label}</span>
                   <span className="block truncate px-1 pb-2 text-xs text-muted-foreground">{isBuiltinBackground(cover.path) ? "Default background" : isAppIcon(cover.path) ? "App icon" : cover.uses === 1 ? "1 use" : `${cover.uses} uses`}</span>
                 </button>
@@ -247,7 +256,7 @@ export function CoverGallery() {
           ) : null}
           <figure key={current.path} className="cover-view flex max-h-full max-w-3xl flex-col items-center" onClick={(event) => event.stopPropagation()}>
             <div className="overflow-hidden rounded-2xl">
-              <LocalCover
+              <Cover
                 path={current.path}
                 eager
                 className={`cover-drift object-contain ${isAppIcon(current.path) ? "size-[min(70vh,78vw)]" : "max-h-[72vh] w-auto max-w-[min(72vh,80vw)]"}`}
@@ -334,38 +343,3 @@ export function CoverGallery() {
   )
 }
 
-function LocalCover({ path, className, style, eager }: { path: string; className?: string; style?: CSSProperties; eager?: boolean }) {
-  const bundled = publicAsset(path)
-  const direct = bundled || localCoverUrl(path)
-  const [src, setSrc] = useState<string | null>(direct)
-  const [triedFile, setTriedFile] = useState(false)
-
-  useEffect(() => {
-    setSrc(bundled || localCoverUrl(path))
-    setTriedFile(false)
-  }, [bundled, path])
-
-  if (!src) {
-    return <div className={cn("bg-[#111111]", className)} style={style} />
-  }
-
-  return (
-    <FittedImage
-      src={src}
-      eager={eager}
-      className={className}
-      style={style}
-      onError={() => {
-        if (bundled || triedFile) {
-          setSrc(null)
-          return
-        }
-        setTriedFile(true)
-        void loadCover(path).then(
-          (url) => setSrc(url),
-          () => setSrc(null),
-        )
-      }}
-    />
-  )
-}

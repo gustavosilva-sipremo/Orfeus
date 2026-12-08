@@ -339,7 +339,15 @@ export const usePlayer = create<PlayerState>((set, get) => ({
       set({ error: message(error) })
     }
   },
-  setStageOpen: (stageOpen) => set({ stageOpen }),
+  setStageOpen: (stageOpen) => {
+    set({ stageOpen })
+    if (api.desktop()) {
+      void api.setSpectrumEnabled(stageOpen).catch(() => undefined)
+    }
+    if (!stageOpen) {
+      set({ bands: Array.from({ length: 64 }, () => 0) })
+    }
+  },
   syncTrack: (id) => {
     const track = useLibrary.getState().tracks.find((item) => item.id === id)
     if (!track) return

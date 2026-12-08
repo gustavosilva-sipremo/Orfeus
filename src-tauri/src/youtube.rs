@@ -66,6 +66,8 @@ pub struct YoutubeDone {
     pub video_path: Option<String>,
     pub title: String,
     pub author: String,
+    #[serde(default)]
+    pub album: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -96,6 +98,8 @@ struct ScriptEvent {
     title: String,
     #[serde(default)]
     author: String,
+    #[serde(default)]
+    album: String,
     #[serde(default)]
     length: u64,
     #[serde(default)]
@@ -280,6 +284,7 @@ fn download_blocking(
                     video_path: event.video_path.filter(|path| !path.is_empty()),
                     title: event.title,
                     author: event.author,
+                    album: event.album,
                 });
             }
             "error" => error = Some(event.message),
@@ -295,9 +300,18 @@ fn download_blocking(
         if !Path::new(&saved.audio_path).is_file() {
             return Err("The audio file was not created.".into());
         }
-        if let Some(path) = thumb.filter(|path| Path::new(path).is_file()) {
-            let _ = crate::tags::embed_cover(Path::new(&saved.audio_path), Path::new(&path));
-        }
+        let cover = thumb
+            .filter(|path| Path::new(path).is_file())
+            .map(PathBuf::from);
+        let _ = crate::tags::write_tags(
+            Path::new(&saved.audio_path),
+            &saved.title,
+            &saved.author,
+            &saved.album,
+            "",
+            "",
+            cover.as_deref(),
+        );
         Ok(saved)
     })();
     let _ = fs::remove_dir_all(&work);
@@ -589,18 +603,7 @@ fn home_child(app: &AppHandle, name: &str) -> PathBuf {
 }
 
 fn check_url(url: &str) -> Result<String, String> {
-    let url = url.trim();
-    if url.is_empty() {
-        return Err("Paste a YouTube link.".into());
-    }
-    let lower = url.to_ascii_lowercase();
-    if !(lower.starts_with("https://") || lower.starts_with("http://")) {
-        return Err("Paste a full YouTube link.".into());
-    }
-    if !(lower.contains("youtube.com/") || lower.contains("youtu.be/")) {
-        return Err("That link is not a YouTube video.".into());
-    }
-    Ok(url.to_string())
+    crate::download_url::check_download_url(url).map(|(_, canonical)| canonical)
 }
 
 fn folder(path: &str, label: &str) -> Result<PathBuf, String> {

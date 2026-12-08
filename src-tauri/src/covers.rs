@@ -317,6 +317,7 @@ pub(crate) fn protected_cover(path: &str) -> bool {
     normalized == "builtin:rubens"
         || normalized == "/favicon.svg"
         || normalized.ends_with("/favicon.svg")
+        || normalized.ends_with("Orpheus_and_Eurydice_by_Peter_Paul_Rubens.webp")
         || normalized.ends_with("Orpheus_and_Eurydice_by_Peter_Paul_Rubens.jpg")
 }
 

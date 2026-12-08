@@ -2,11 +2,12 @@ import { useEffect, useState } from "react"
 import { localCoverUrl } from "@/lib/media"
 
 export const builtinBackgroundId = "builtin:rubens"
-export const builtinBackground = "/images/Orpheus_and_Eurydice_by_Peter_Paul_Rubens.jpg"
+export const builtinBackground = "/images/Orpheus_and_Eurydice_by_Peter_Paul_Rubens.webp"
 export const appIconPath = "/favicon.svg"
 
 const backgroundKey = "orfeus-background"
 const favoritesKey = "orfeus-image-favorites"
+const followPlayingKey = "orfeus-follow-playing-cover"
 export const appearanceEvent = "orfeus-appearance"
 
 export function readBackground() {
@@ -62,16 +63,27 @@ export function forgetFavorite(path: string) {
   window.dispatchEvent(new Event(appearanceEvent))
 }
 
+export function readFollowPlayingCover() {
+  return localStorage.getItem(followPlayingKey) === "yes"
+}
+
+export function writeFollowPlayingCover(on: boolean) {
+  localStorage.setItem(followPlayingKey, on ? "yes" : "no")
+  window.dispatchEvent(new Event(appearanceEvent))
+}
+
 export function useAppearance() {
   const [background, setBackground] = useState(readBackground)
   const [favorites, setFavorites] = useState(readFavorites)
+  const [followPlayingCover, setFollowPlayingCover] = useState(readFollowPlayingCover)
   useEffect(() => {
     const sync = () => {
       setBackground(readBackground())
       setFavorites(readFavorites())
+      setFollowPlayingCover(readFollowPlayingCover())
     }
     window.addEventListener(appearanceEvent, sync)
     return () => window.removeEventListener(appearanceEvent, sync)
   }, [])
-  return { background, favorites }
+  return { background, favorites, followPlayingCover }
 }

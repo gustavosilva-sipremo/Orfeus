@@ -10,7 +10,7 @@ import { PlaylistView } from "@/features/PlaylistView"
 import { TrashView } from "@/features/TrashView"
 import { builtinBackgroundId, imageSource, isBuiltinBackground, useAppearance, writeBackground } from "@/lib/appearance"
 import { Backdrop } from "@/components/Backdrop"
-import { imageFromClipboard, isImagePath, keepBackground, keepBackgroundFile, offerCoverDrop } from "@/lib/covers"
+import { imageFromClipboard, isImagePath, keepBackground, keepBackgroundFile, keepCoverFile, offerCoverDrop } from "@/lib/covers"
 import { Sidebar } from "@/features/Sidebar"
 import * as api from "@/lib/api"
 import { message as errorText } from "@/lib/utils"
@@ -41,10 +41,12 @@ export function App() {
   const [nav, setNav] = useState(false)
   const playlists = useLibrary((state) => state.playlists)
   const arrival = useLibrary((state) => state.arrival)
-  const { background } = useAppearance()
+  const { background, followPlayingCover } = useAppearance()
+  const playingCover = usePlayer((state) => state.coverPath)
   const place = arrival ?? view
   const playlistBackground = place.kind === "playlist" ? playlists.find((item) => item.id === place.id)?.backgroundPath : null
-  const backgroundSrc = imageSource(playlistBackground || background)
+  const liveCover = followPlayingCover ? playingCover : null
+  const backgroundSrc = imageSource(playlistBackground || liveCover || background)
 
   useEffect(() => {
     void initLibrary()
@@ -190,6 +192,12 @@ export function App() {
       const file = imageFromClipboard(event.clipboardData)
       if (!file) return
       event.preventDefault()
+      if (useLibrary.getState().view.kind === "covers") {
+        void keepCoverFile(file)
+          .then(() => useLibrary.setState({ notice: "That picture was saved with the covers." }))
+          .catch((reason: unknown) => useLibrary.setState({ error: errorText(reason) }))
+        return
+      }
       void keepBackgroundFile(file)
         .then(() => useLibrary.setState({ notice: "That picture is the background. A copy is saved with the covers." }))
         .catch((reason: unknown) => useLibrary.setState({ error: errorText(reason) }))
@@ -216,7 +224,8 @@ export function App() {
         <Backdrop
           src={backgroundSrc}
           onError={() => {
-            if (!playlistBackground && !isBuiltinBackground(background)) writeBackground(builtinBackgroundId)
+            if (playlistBackground || liveCover) return
+            if (!isBuiltinBackground(background)) writeBackground(builtinBackgroundId)
           }}
         />
         <div className="flex min-h-0 flex-1">

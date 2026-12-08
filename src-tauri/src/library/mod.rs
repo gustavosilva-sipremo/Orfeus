@@ -1029,11 +1029,25 @@ fn import_all(
 }
 
 pub fn refresh_watched(app: &AppHandle, state: &AppState) -> Result<usize, String> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    static FOLDER_STAMP: Mutex<Option<HashMap<String, (u64, u64)>>> = Mutex::new(None);
+
     let conn = state.db.lock().map_err(|err| err.to_string())?;
     let folders = watched_folders(&conn)?;
     let mut imported = 0;
+    let mut cache = FOLDER_STAMP.lock().map_err(|err| err.to_string())?;
+    let stamps = cache.get_or_insert_with(HashMap::new);
     for folder in folders {
-        let files = collect_audio(&[folder.path], folder.recursive);
+        let stamp = folder_stamp(&folder.path);
+        if let Some(previous) = stamps.get(&folder.path) {
+            if *previous == stamp {
+                continue;
+            }
+        }
+        stamps.insert(folder.path.clone(), stamp);
+        let files = collect_audio(&[folder.path.clone()], folder.recursive);
         for path in files {
             let shelf = if folder.shelf_id.is_empty() {
                 resolve_shelf(&conn, None)?
@@ -1050,6 +1064,19 @@ pub fn refresh_watched(app: &AppHandle, state: &AppState) -> Result<usize, Strin
         let _ = app.emit("library://refresh", imported);
     }
     Ok(imported)
+}
+
+fn folder_stamp(path: &str) -> (u64, u64) {
+    use std::time::SystemTime;
+    let meta = std::fs::metadata(path).ok();
+    let modified = meta
+        .as_ref()
+        .and_then(|info| info.modified().ok())
+        .and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let len = meta.map(|info| info.len()).unwrap_or(0);
+    (modified, len)
 }
 
 fn watched_folders(conn: &Connection) -> Result<Vec<WatchedFolder>, String> {
@@ -1755,13 +1782,13 @@ mod tests {
         for path in [
             "builtin:rubens",
             "/favicon.svg",
-            "/images/Orpheus_and_Eurydice_by_Peter_Paul_Rubens.jpg",
+            "/images/Orpheus_and_Eurydice_by_Peter_Paul_Rubens.webp",
         ] {
             let err = crate::covers::forget_cover(&conn, &root, path).unwrap_err();
             assert!(err.contains("stay in the app"), "{path}: {err}");
         }
-        let painting = root.join("covers").join("Orpheus_and_Eurydice_by_Peter_Paul_Rubens.jpg");
-        fs::write(&painting, b"\xFF\xD8\xFF\x00painting").unwrap();
+        let painting = root.join("covers").join("Orpheus_and_Eurydice_by_Peter_Paul_Rubens.webp");
+        fs::write(&painting, b"RIFF....WEBP").unwrap();
         let err = crate::covers::forget_cover(&conn, &root, &painting.to_string_lossy()).unwrap_err();
         assert!(err.contains("stay in the app"));
         assert!(painting.is_file());

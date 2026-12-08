@@ -2,6 +2,7 @@ mod audio;
 mod covers;
 mod db;
 mod disc;
+mod download_url;
 mod export;
 mod library;
 mod media;
@@ -44,7 +45,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), String> {
     media::start(app.handle().clone());
     let handle = app.handle().clone();
     std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(8));
+        std::thread::sleep(Duration::from_secs(60));
         let Some(state) = handle.try_state::<AppState>() else {
             continue;
         };
@@ -144,6 +145,7 @@ pub fn run() {
             audio::next,
             audio::previous,
             audio::stop,
+            audio::set_spectrum_enabled,
             audio::playback_state,
         ])
         .run(tauri::generate_context!())

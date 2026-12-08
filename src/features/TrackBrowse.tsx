@@ -1,10 +1,11 @@
-import { ChevronUp, LayoutGrid, List } from "lucide-react"
+import { ChevronUp, Image, LayoutGrid, List } from "lucide-react"
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react"
 import { Cover } from "@/components/Cover"
 import { Pager } from "@/components/Pager"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Slider } from "@/components/ui/slider"
+import { useAppearance, writeFollowPlayingCover } from "@/lib/appearance"
 import { artistLabel, formatBytes, formatDuration, isRecent, sourceLabel } from "@/lib/format"
 import { usePlayer } from "@/stores/player"
 import type { Track } from "@/lib/types"
@@ -191,6 +192,7 @@ export function TrackBrowse({
   }
 
   const playing = usePlayer((state) => state.playing)
+  const { followPlayingCover } = useAppearance()
   const actionSlot = Boolean(actions || (reorder && sort === "manual"))
   const columns = actionSlot ? "auto minmax(0,1fr) auto auto" : "auto minmax(0,1fr) auto"
 
@@ -224,6 +226,16 @@ export function TrackBrowse({
         </Button>
         <Button variant={mode === "cards" ? "secondary" : "outline"} size="icon" aria-label="Cards" onClick={() => setMode("cards")}>
           <LayoutGrid className="size-5" />
+        </Button>
+        <Button
+          variant={followPlayingCover ? "secondary" : "outline"}
+          size="icon"
+          aria-pressed={followPlayingCover}
+          aria-label={followPlayingCover ? "Stop matching the background to the playing cover" : "Match the background to the playing cover"}
+          title={followPlayingCover ? "Stop matching the background to the playing cover" : "Match the background to the playing cover"}
+          onClick={() => writeFollowPlayingCover(!followPlayingCover)}
+        >
+          <Image className="size-5" />
         </Button>
         {onSelectVisible ? (
           <label className="flex cursor-pointer items-center gap-2 text-sm">

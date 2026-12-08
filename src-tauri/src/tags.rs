@@ -84,7 +84,7 @@ pub fn write_tags(
         .primary_tag_mut()
         .ok_or_else(|| "This format does not accept tags.".to_string())?;
     tag.set_title(title.to_string());
-    tag.set_artist(artist.to_string());
+    tag.set_artist(clean_artist(artist));
     tag.set_album(album.to_string());
     tag.remove_key(&ItemKey::Lyrics);
     let stored = stored_lyrics(lyrics, synced_lyrics);
@@ -94,25 +94,6 @@ pub fn write_tags(
     if let Some(cover) = cover_path {
         set_front_cover(tag, cover)?;
     }
-    tagged
-        .save_to_path(path, WriteOptions::default())
-        .map_err(|err| err.to_string())?;
-    Ok(())
-}
-
-pub fn embed_cover(path: &Path, cover_path: &Path) -> Result<(), String> {
-    let mut tagged = Probe::open(path)
-        .map_err(|err| err.to_string())?
-        .read()
-        .map_err(|err| err.to_string())?;
-    if tagged.primary_tag().is_none() {
-        let tag_type = tagged.primary_tag_type();
-        tagged.insert_tag(Tag::new(tag_type));
-    }
-    let tag = tagged
-        .primary_tag_mut()
-        .ok_or_else(|| "This format does not accept tags.".to_string())?;
-    set_front_cover(tag, cover_path)?;
     tagged
         .save_to_path(path, WriteOptions::default())
         .map_err(|err| err.to_string())?;
@@ -153,4 +134,17 @@ fn nonempty(value: Option<impl AsRef<str>>) -> Option<String> {
     value
         .map(|item| item.as_ref().trim().to_string())
         .filter(|item| !item.is_empty())
+}
+
+fn clean_artist(value: &str) -> String {
+    let trimmed = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    let lower = trimmed.to_ascii_lowercase();
+    for suffix in [" - topic", "- topic", " – topic", " — topic"] {
+        if lower.ends_with(suffix) {
+            return trimmed[..trimmed.len() - suffix.len()]
+                .trim_matches([' ', '-', '–', '—'])
+                .to_string();
+        }
+    }
+    trimmed
 }

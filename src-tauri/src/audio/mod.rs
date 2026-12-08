@@ -134,6 +134,7 @@ struct Active {
 struct Shared {
     playback: Mutex<VecDeque<f32>>,
     spectrum: Mutex<VecDeque<f32>>,
+    spectrum_enabled: AtomicBool,
     paused: AtomicBool,
     has_track: AtomicBool,
     playing: AtomicBool,
@@ -164,6 +165,7 @@ impl Shared {
         Self {
             playback: Mutex::new(VecDeque::with_capacity(192_000)),
             spectrum: Mutex::new(VecDeque::with_capacity(4096)),
+            spectrum_enabled: AtomicBool::new(false),
             paused: AtomicBool::new(true),
             has_track: AtomicBool::new(false),
             playing: AtomicBool::new(false),
@@ -289,6 +291,17 @@ impl AudioEngine {
         self.send(Cmd::Previous)
     }
 
+    pub fn set_spectrum_enabled(&self, enabled: bool) {
+        self.shared
+            .spectrum_enabled
+            .store(enabled, Ordering::Relaxed);
+        if !enabled {
+            if let Ok(mut spectrum) = self.shared.spectrum.lock() {
+                spectrum.clear();
+            }
+        }
+    }
+
     pub fn stop(&self) -> Result<(), String> {
         self.send(Cmd::Stop)
     }
@@ -379,6 +392,11 @@ pub fn previous(state: State<AppState>) -> Result<(), String> {
 #[tauri::command]
 pub fn stop(state: State<AppState>) -> Result<(), String> {
     state.audio.stop()
+}
+
+#[tauri::command]
+pub fn set_spectrum_enabled(state: State<AppState>, enabled: bool) {
+    state.audio.set_spectrum_enabled(enabled)
 }
 
 #[tauri::command]
@@ -1500,12 +1518,14 @@ fn render(shared: &Shared, frames: usize) -> Vec<(f32, f32)> {
                 Ordering::Relaxed,
             );
         }
-        if let Ok(mut spectrum) = shared.spectrum.try_lock() {
-            for (left, right) in out.iter().take(got) {
-                spectrum.push_back((left + right) * 0.5);
-            }
-            while spectrum.len() > 4096 {
-                spectrum.pop_front();
+        if shared.spectrum_enabled.load(Ordering::Relaxed) {
+            if let Ok(mut spectrum) = shared.spectrum.try_lock() {
+                for (left, right) in out.iter().take(got) {
+                    spectrum.push_back((left + right) * 0.5);
+                }
+                while spectrum.len() > 4096 {
+                    spectrum.pop_front();
+                }
             }
         }
     }
@@ -1804,11 +1824,21 @@ fn spectrum_loop(shared: Arc<Shared>, app: AppHandle) {
     let fft = planner.plan_fft_forward(2048);
     let mut smoothed = [0f32; 64];
     loop {
+        if !shared.spectrum_enabled.load(Ordering::Relaxed) {
+            for slot in &mut smoothed {
+                *slot = 0.0;
+            }
+            thread::sleep(Duration::from_millis(250));
+            continue;
+        }
         if !shared.playing.load(Ordering::Relaxed) {
             thread::sleep(Duration::from_millis(250));
             continue;
         }
         thread::sleep(Duration::from_millis(24));
+        if !shared.spectrum_enabled.load(Ordering::Relaxed) {
+            continue;
+        }
         let window = match shared.spectrum.try_lock() {
             Ok(guard) if guard.len() >= 2048 => {
                 let start = guard.len() - 2048;

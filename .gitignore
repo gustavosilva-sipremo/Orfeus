@@ -6,6 +6,7 @@ src-tauri/target
 .cursor/
 ffmpeg/
 src-tauri/windows/cache/
+repos/
 
 # Installers and bundled runtimes. These are build output and are too large to push.
 Orfeus_*-setup.exe
