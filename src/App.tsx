@@ -46,7 +46,7 @@ export function App() {
   const place = arrival ?? view
   const playlistBackground = place.kind === "playlist" ? playlists.find((item) => item.id === place.id)?.backgroundPath : null
   const liveCover = followPlayingCover ? playingCover : null
-  const backgroundSrc = imageSource(playlistBackground || liveCover || background)
+  const backgroundSrc = imageSource(liveCover || playlistBackground || background)
 
   useEffect(() => {
     void initLibrary()
